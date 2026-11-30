@@ -70,7 +70,7 @@ func (v *AllowedPodsValidator) Validate(resources []unstructured.Unstructured) (
 			v.logger.V(2).Info(fmt.Sprintf("is exempt: %s/%s", namespace, name))
 			continue
 		}
-		result := isInAllowlist(resources, allowlist, pod)
+		result := checkAllowlist(resources, allowlist, pod)
 		if result.allowed {
 			v.logger.V(2).Info(fmt.Sprintf("found in allowlist: %s/%s", namespace, name))
 			v.allowedPods = append(v.allowedPods, pod)
@@ -154,6 +154,7 @@ func readContainerImages(pod unstructured.Unstructured, field string) (images []
 	}
 	return images, invalidData
 }
+
 func (v *AllowedPodsValidator) readAllowlist(dir string) ([]AllowlistItem, error) {
 	var allowlistFileFullPath = filepath.Join(dir, allowlistFile)
 	var allowlist []AllowlistItem
@@ -179,7 +180,7 @@ type allowlistResult struct {
 	issues  []string
 }
 
-func isInAllowlist(allResources []unstructured.Unstructured, allowlist []unstructured.Unstructured, item unstructured.Unstructured) allowlistResult {
+func checkAllowlist(allResources []unstructured.Unstructured, allowlist []unstructured.Unstructured, item unstructured.Unstructured) allowlistResult {
 	idx := common.IndexFunc(allowlist, func(itemIter unstructured.Unstructured) bool {
 		return item.GetKind() == itemIter.GetKind() &&
 			item.GetName() == itemIter.GetName() &&
@@ -203,7 +204,7 @@ func isInAllowlist(allResources []unstructured.Unstructured, allowlist []unstruc
 	seenRoots := make(map[[3]string]bool)
 	for _, reference := range ownerReferences {
 		owner, lookupResources, reason := resolveOwner(allResources, item.GetNamespace(), reference)
-		found := isInAllowlist(lookupResources, allowlist, owner)
+		found := checkAllowlist(lookupResources, allowlist, owner)
 		if found.allowed {
 			return allowlistResult{allowed: true}
 		}
@@ -238,37 +239,34 @@ func isInAllowlist(allResources []unstructured.Unstructured, allowlist []unstruc
 	return result
 }
 
-func resolveOwner(allResources []unstructured.Unstructured, namespace string, reference metav1.OwnerReference) (owner unstructured.Unstructured, lookupResources []unstructured.Unstructured, reason string) {
-	owner = unstructured.Unstructured{}
+func resolveOwner(allResources []unstructured.Unstructured, namespace string, reference metav1.OwnerReference) (unstructured.Unstructured, []unstructured.Unstructured, string) {
+	owner := unstructured.Unstructured{}
 	owner.SetName(reference.Name)
 	owner.SetNamespace(namespace)
 	owner.SetKind(reference.Kind)
-	lookupResources = allResources
-	reason = "owner not found in collected resources"
+	reason := "owner not found in collected resources"
 
 	if reference.UID == "" {
-		return
+		// Preserve name-based traversal when no UID was provided.
+		return owner, allResources, reason
 	}
 
-	ownerIndex := common.IndexFunc(allResources, func(resource unstructured.Unstructured) bool {
-		return resource.GetUID() == reference.UID &&
-			resource.GetKind() == reference.Kind &&
+	matchesOwner := func(resource unstructured.Unstructured) bool {
+		return resource.GetKind() == reference.Kind &&
 			resource.GetName() == reference.Name &&
 			(resource.GetNamespace() == namespace ||
 				resource.GetNamespace() == "")
+	}
+	ownerIndex := common.IndexFunc(allResources, func(resource unstructured.Unstructured) bool {
+		return resource.GetUID() == reference.UID && matchesOwner(resource)
 	})
 	if ownerIndex != -1 {
-		owner = allResources[ownerIndex]
-		return
+		return allResources[ownerIndex], allResources, reason
 	}
 
-	lookupResources = nil
 	replacementIndex := common.IndexFunc(allResources, func(resource unstructured.Unstructured) bool {
-		return resource.GetKind() == reference.Kind &&
+		return matchesOwner(resource) &&
 			resource.GetAPIVersion() == reference.APIVersion &&
-			resource.GetName() == reference.Name &&
-			(resource.GetNamespace() == namespace ||
-				resource.GetNamespace() == "") &&
 			resource.GetUID() != "" &&
 			resource.GetUID() != reference.UID
 	})
@@ -279,7 +277,9 @@ func resolveOwner(allResources []unstructured.Unstructured, namespace string, re
 		)
 	}
 
-	return
+	// Keep direct name-based allowlisting, but stop traversal when the UID
+	// cannot be resolved so a replacement owner's ancestors are not followed.
+	return owner, nil, reason
 }
 
 func allowListToUnstructured(allowList []AllowlistItem) []unstructured.Unstructured {

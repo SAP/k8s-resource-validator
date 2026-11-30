@@ -111,7 +111,7 @@ var _ = Describe("Allowed Pods", func() {
 				"serviceAccountName": "test-account",
 			}
 			Expect(allowedPodUnstructuredResource.GetOwnerReferences()).To(BeEmpty())
-			result := isInAllowlist(
+			result := checkAllowlist(
 				[]unstructured.Unstructured{allowedPodUnstructuredResource},
 				nil,
 				allowedPodUnstructuredResource,
@@ -184,7 +184,7 @@ var _ = Describe("Allowed Pods", func() {
 				},
 			})
 
-			result := isInAllowlist(
+			result := checkAllowlist(
 				[]unstructured.Unstructured{pod, replicaSet, deployment},
 				nil,
 				pod,
@@ -214,7 +214,7 @@ var _ = Describe("Allowed Pods", func() {
 				},
 			})
 
-			result := isInAllowlist(
+			result := checkAllowlist(
 				[]unstructured.Unstructured{deployment, gatewayClass},
 				nil,
 				deployment,
@@ -227,6 +227,7 @@ var _ = Describe("Allowed Pods", func() {
 			Expect(result.roots[0].GetNamespace()).To(BeEmpty())
 			Expect(result.issues).To(BeEmpty())
 		})
+
 		It("rejects an allowlisted owner from another namespace", func() {
 			owner := makeTestResource("apps/v1", "Deployment", "test-owner", "other-namespace")
 			owner.SetUID("owner-uid")
@@ -241,7 +242,7 @@ var _ = Describe("Allowed Pods", func() {
 				},
 			})
 
-			result := isInAllowlist(
+			result := checkAllowlist(
 				[]unstructured.Unstructured{pod, owner},
 				[]unstructured.Unstructured{owner},
 				pod,
@@ -279,7 +280,7 @@ var _ = Describe("Allowed Pods", func() {
 				},
 			})
 
-			result := isInAllowlist(
+			result := checkAllowlist(
 				[]unstructured.Unstructured{pod, job, cronJob},
 				[]unstructured.Unstructured{cronJob},
 				pod,
@@ -313,7 +314,7 @@ var _ = Describe("Allowed Pods", func() {
 				},
 			})
 
-			result := isInAllowlist(
+			result := checkAllowlist(
 				[]unstructured.Unstructured{pod, firstOwner, secondOwner},
 				nil,
 				pod,
@@ -351,7 +352,7 @@ var _ = Describe("Allowed Pods", func() {
 				},
 			})
 
-			result := isInAllowlist(
+			result := checkAllowlist(
 				[]unstructured.Unstructured{pod, firstOwner, secondOwner},
 				[]unstructured.Unstructured{secondOwner},
 				pod,
@@ -394,7 +395,7 @@ var _ = Describe("Allowed Pods", func() {
 				},
 			})
 
-			result := isInAllowlist(
+			result := checkAllowlist(
 				[]unstructured.Unstructured{pod, firstOwner, secondOwner, deployment},
 				nil,
 				pod,
@@ -428,7 +429,7 @@ var _ = Describe("Allowed Pods", func() {
 				},
 			})
 
-			result := isInAllowlist(
+			result := checkAllowlist(
 				[]unstructured.Unstructured{pod, job},
 				nil,
 				pod,
