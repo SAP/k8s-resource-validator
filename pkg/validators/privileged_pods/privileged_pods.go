@@ -14,15 +14,26 @@ import (
 )
 
 var (
-	excessiveCapabilities      = []string{capabilityCapSysAdmin}
+	// excessiveCapabilities lists Linux capabilities (without the CAP_ prefix, as Kubernetes omits it)
+	// that are considered dangerous and should not be added to containers.
+	excessiveCapabilities = []string{
+		"SYS_ADMIN",   // broad system administration; nearly equivalent to root
+		"NET_ADMIN",   // full network configuration (interfaces, routing, firewall)
+		"SYS_PTRACE",  // trace/inspect arbitrary processes
+		"SYS_MODULE",  // load/unload kernel modules
+		"DAC_OVERRIDE", // bypass file permission checks
+		"DAC_READ_SEARCH", // bypass file read-permission checks
+		"SYS_RAWIO",   // raw I/O port and memory access
+		"SETUID",      // change UID, allowing privilege escalation
+		"SETGID",      // change GID, allowing privilege escalation
+	}
 	errPodResource             = errors.New("object is not type pod")
 	errUnstructuredPodResource = errors.New("unstructured pod resource is nil")
 )
 
 const (
-	ValidatorName         = "built-in:privileged-pods"
-	capabilityCapSysAdmin = "CAP_SYS_ADMIN"
-	privilegedReasonTpl   = "securityContext %s value is %s\n"
+	ValidatorName       = "built-in:privileged-pods"
+	privilegedReasonTpl = "securityContext %s value is %s\n"
 )
 
 func NewPrivilegedPodsValidator(ctx context.Context) (common.Validator, error) {
