@@ -22,8 +22,13 @@ const (
 )
 
 var (
-	ExemptPodLabelName  = "resources.gardener.cloud/managed-by"
-	ExemptPodLabelValue = "gardener"
+	// ExemptPodLabelName and ExemptPodLabelValue define an optional pod label that marks a pod as exempt
+	// from all validators. Both must be set by the operator; the default is empty (no exemption).
+	// WARNING: pod labels are workload-controlled metadata. Enabling label-based exemption means any
+	// principal who can create or label a pod can bypass validation. Prefer admission-controlled
+	// annotations or a separate policy object managed by a trusted controller when possible.
+	ExemptPodLabelName  = ""
+	ExemptPodLabelValue = ""
 
 	errUnableToFindOwner = errors.New("couldn't find owner references")
 )
@@ -63,6 +68,10 @@ func IndexFunc[E any](s []E, f func(E) bool) int {
 }
 
 func IsExempt(resource unstructured.Unstructured) bool {
+	// When no label name is configured, exemption is disabled. Operators must explicitly opt in.
+	if ExemptPodLabelName == "" {
+		return false
+	}
 	// TODO: support multiple keys?
 	key := ExemptPodLabelName
 	values := []string{ExemptPodLabelValue}

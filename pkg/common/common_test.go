@@ -65,7 +65,9 @@ var _ = Describe("Utils", func() {
 			Expect(IsExempt(resource)).To(BeTrue())
 		})
 
-		It("resource is not exempt", func() {
+		It("resource is not exempt when label does not match", func() {
+			ExemptPodLabelName = "label1"
+			ExemptPodLabelValue = "exempt"
 			resource := unstructured.Unstructured{
 				Object: map[string]interface{}{
 					"apiVersion": "v1",
@@ -76,6 +78,29 @@ var _ = Describe("Utils", func() {
 					},
 				},
 			}
+
+			Expect(IsExempt(resource)).To(BeFalse())
+		})
+
+		It("resource is not exempt when ExemptPodLabelName is empty (default, opt-in disabled)", func() {
+			ExemptPodLabelName = ""
+			ExemptPodLabelValue = ""
+			// Even if a pod carries what used to be the gardener exemption label,
+			// it must NOT be treated as exempt when the operator has not configured exemptions.
+			var labels map[string]string = make(map[string]string)
+			labels["resources.gardener.cloud/managed-by"] = "gardener"
+
+			resource := unstructured.Unstructured{
+				Object: map[string]interface{}{
+					"apiVersion": "v1",
+					"kind":       KIND_POD,
+					"metadata": map[string]interface{}{
+						"name":      "name",
+						"namespace": "namespace",
+					},
+				},
+			}
+			resource.SetLabels(labels)
 
 			Expect(IsExempt(resource)).To(BeFalse())
 		})
