@@ -26,6 +26,8 @@ var (
 		"SYS_RAWIO",   // raw I/O port and memory access
 		"SETUID",      // change UID, allowing privilege escalation
 		"SETGID",      // change GID, allowing privilege escalation
+		"SYS_TIME",    // set system clock; allows timestamp manipulation
+		"SYS_BOOT",    // reboot or load new kernel; allows node disruption
 	}
 	errPodResource             = errors.New("object is not type pod")
 	errUnstructuredPodResource = errors.New("unstructured pod resource is nil")
