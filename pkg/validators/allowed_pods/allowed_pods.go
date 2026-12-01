@@ -110,17 +110,26 @@ func isInAllowlist(allResources []unstructured.Unstructured, allowlist []unstruc
 		return true
 	}
 
-	ownerReferences, err := common.GetOwnerReferences(allResources, item)
-	if err == nil {
-		for _, s := range ownerReferences {
-			owner := unstructured.Unstructured{}
-			owner.SetName(s.Name)
-			owner.SetNamespace(item.GetNamespace())
-			owner.SetKind(s.Kind)
-			found := isInAllowlist(allResources, allowlist, owner)
-			if found {
-				return true
-			}
+	// Resolve each ownerReference against the authoritative allResources list.
+	// We require a full identity match (kind, name, namespace, UID) and that the
+	// reference is marked as a controller, so self-declared ownerReferences on a
+	// directly-created pod cannot be used to impersonate an allowlisted owner.
+	for _, ref := range item.GetOwnerReferences() {
+		if ref.Controller == nil || !*ref.Controller {
+			continue
+		}
+		ownerIdx := common.IndexFunc(allResources, func(r unstructured.Unstructured) bool {
+			return r.GetKind() == ref.Kind &&
+				r.GetName() == ref.Name &&
+				r.GetNamespace() == item.GetNamespace() &&
+				r.GetUID() == ref.UID
+		})
+		if ownerIdx == -1 {
+			// Referenced owner does not exist in the submitted resources; reject.
+			continue
+		}
+		if isInAllowlist(allResources, allowlist, allResources[ownerIdx]) {
+			return true
 		}
 	}
 

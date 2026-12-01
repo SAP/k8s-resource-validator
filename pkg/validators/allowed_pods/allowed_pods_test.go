@@ -13,6 +13,7 @@ import (
 	"github.com/spf13/afero"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/types"
 
 	"github.com/SAP/k8s-resource-validator/pkg/common"
 	"github.com/SAP/k8s-resource-validator/pkg/test_utils"
@@ -80,19 +81,106 @@ var _ = Describe("Allowed Pods", func() {
 			allowedPodsValidator, err := NewAllowedPodsValidator(ctx, configDirectory)
 			Expect(err).To(Succeed())
 
+			ownerUID := types.UID("rs1-uid-1234")
+			isController := true
 			owner1 := metav1.OwnerReference{
-				Kind: common.KIND_REPLICA_SET,
-				Name: replicaSetName,
+				Kind:       common.KIND_REPLICA_SET,
+				Name:       replicaSetName,
+				UID:        ownerUID,
+				Controller: &isController,
 			}
 
+			ownerResource := unstructured.Unstructured{}
+			ownerResource.SetKind(common.KIND_REPLICA_SET)
+			ownerResource.SetName(replicaSetName)
+			ownerResource.SetNamespace(namespace)
+			ownerResource.SetUID(ownerUID)
+
 			allowedPodUnstructuredResource.SetName("not-allowed")
+			allowedPodUnstructuredResource.SetNamespace(namespace)
 			allowedPodUnstructuredResource.SetOwnerReferences([]metav1.OwnerReference{owner1})
-			violationsArray, err := allowedPodsValidator.Validate([]unstructured.Unstructured{allowedPodUnstructuredResource})
+			violationsArray, err := allowedPodsValidator.Validate([]unstructured.Unstructured{allowedPodUnstructuredResource, ownerResource})
 			Expect(err).To(Succeed())
 			Expect(violationsArray).To(HaveLen(0))
 
 			allowedPods := allowedPodsValidator.(*AllowedPodsValidator).allowedPods
 			Expect(allowedPods).To(HaveLen(1))
+		})
+
+		It("pod with fake ownerReference (UID mismatch) is NOT allowed", func() {
+			allowedPodsValidator, err := NewAllowedPodsValidator(ctx, configDirectory)
+			Expect(err).To(Succeed())
+
+			isController := true
+			// Pod claims to be owned by the allowlisted ReplicaSet, but UID does not match.
+			owner1 := metav1.OwnerReference{
+				Kind:       common.KIND_REPLICA_SET,
+				Name:       replicaSetName,
+				UID:        types.UID("attacker-controlled-uid"),
+				Controller: &isController,
+			}
+
+			ownerResource := unstructured.Unstructured{}
+			ownerResource.SetKind(common.KIND_REPLICA_SET)
+			ownerResource.SetName(replicaSetName)
+			ownerResource.SetNamespace(namespace)
+			ownerResource.SetUID("real-uid-9999")
+
+			allowedPodUnstructuredResource.SetName("not-allowed")
+			allowedPodUnstructuredResource.SetNamespace(namespace)
+			allowedPodUnstructuredResource.SetOwnerReferences([]metav1.OwnerReference{owner1})
+			violationsArray, err := allowedPodsValidator.Validate([]unstructured.Unstructured{allowedPodUnstructuredResource, ownerResource})
+			Expect(err).To(Succeed())
+			Expect(violationsArray).To(HaveLen(1))
+		})
+
+		It("pod with fake ownerReference (owner absent from resources) is NOT allowed", func() {
+			allowedPodsValidator, err := NewAllowedPodsValidator(ctx, configDirectory)
+			Expect(err).To(Succeed())
+
+			isController := true
+			// Pod claims to be owned by the allowlisted ReplicaSet, but no such resource
+			// is present in the submitted manifests.
+			owner1 := metav1.OwnerReference{
+				Kind:       common.KIND_REPLICA_SET,
+				Name:       replicaSetName,
+				UID:        types.UID("any-uid"),
+				Controller: &isController,
+			}
+
+			allowedPodUnstructuredResource.SetName("not-allowed")
+			allowedPodUnstructuredResource.SetNamespace(namespace)
+			allowedPodUnstructuredResource.SetOwnerReferences([]metav1.OwnerReference{owner1})
+			// Owner resource intentionally NOT included in the resources slice.
+			violationsArray, err := allowedPodsValidator.Validate([]unstructured.Unstructured{allowedPodUnstructuredResource})
+			Expect(err).To(Succeed())
+			Expect(violationsArray).To(HaveLen(1))
+		})
+
+		It("pod with ownerReference lacking controller=true is NOT allowed via owner", func() {
+			allowedPodsValidator, err := NewAllowedPodsValidator(ctx, configDirectory)
+			Expect(err).To(Succeed())
+
+			ownerUID := types.UID("rs1-uid-5678")
+			// Controller field is nil (not set) — should not confer trust.
+			owner1 := metav1.OwnerReference{
+				Kind: common.KIND_REPLICA_SET,
+				Name: replicaSetName,
+				UID:  ownerUID,
+			}
+
+			ownerResource := unstructured.Unstructured{}
+			ownerResource.SetKind(common.KIND_REPLICA_SET)
+			ownerResource.SetName(replicaSetName)
+			ownerResource.SetNamespace(namespace)
+			ownerResource.SetUID(ownerUID)
+
+			allowedPodUnstructuredResource.SetName("not-allowed")
+			allowedPodUnstructuredResource.SetNamespace(namespace)
+			allowedPodUnstructuredResource.SetOwnerReferences([]metav1.OwnerReference{owner1})
+			violationsArray, err := allowedPodsValidator.Validate([]unstructured.Unstructured{allowedPodUnstructuredResource, ownerResource})
+			Expect(err).To(Succeed())
+			Expect(violationsArray).To(HaveLen(1))
 		})
 
 		It("pod is NOT in allowlist", func() {
