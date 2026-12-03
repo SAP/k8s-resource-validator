@@ -313,4 +313,16 @@ var _ = Describe("k8s-resource-validator tests", func() {
 		Expect(common.ExemptPodLabelName).To(Equal(d))
 		Expect(common.ExemptPodLabelValue).To(Equal(e))
 	})
+
+	It("resolves config directory: CONFIG_DIR, then /config/, then pwd", func() {
+		_ = appFs.MkdirAll(defaultConfigDirectory, 0755)
+
+		Expect(ResolveConfigDirectory(appFs, "readinesslist.yaml")).To(Equal("."))
+
+		_ = afero.WriteFile(appFs, filepath.Join(defaultConfigDirectory, "readinesslist.yaml"), []byte("[]"), 0644)
+		Expect(ResolveConfigDirectory(appFs, "readinesslist.yaml")).To(Equal(defaultConfigDirectory))
+
+		os.Setenv("CONFIG_DIR", "/custom/")
+		Expect(ResolveConfigDirectory(appFs, "readinesslist.yaml")).To(Equal("/custom/"))
+	})
 })

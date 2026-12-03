@@ -42,6 +42,7 @@ type Validation struct {
 	appFs                             afero.Fs
 	logger                            logr.Logger
 	PreValidated                      bool
+	fetchedKinds                      map[string]bool
 }
 
 func NewValidation(ctx context.Context) (*Validation, error) {
@@ -93,14 +94,12 @@ func (v *Validation) preValidate() (bool, error) {
 			}
 		}
 
-		configDir := resolveConfigDirectory()
-
-		additionalResourceTypes, err := v.readAdditionalResourceTypes(configDir)
+		additionalResourceTypes, err := v.readAdditionalResourceTypes(ResolveConfigDirectory(v.appFs, additionalResourceTypesFile))
 		if err != nil {
 			return false, err
 		}
 
-		v.Resources = fetchResources(v.ctx, *v.Client, additionalResourceTypes)
+		v.Resources, v.fetchedKinds = fetchResources(v.ctx, *v.Client, additionalResourceTypes)
 
 		if v.abortFunc == nil {
 			shouldAbort, abortMessage, err := v.shouldAbortValidation(v.ctx, *v.Client)
@@ -151,6 +150,9 @@ func (v *Validation) Validate(validators []common.Validator) ([]common.Violation
 				}
 			}()
 			name = validator.GetName()
+			if aware, ok := validator.(common.FetchedKindsAware); ok {
+				aware.SetFetchedKinds(v.fetchedKinds)
+			}
 			newViolations, err := validator.Validate(v.Resources)
 			if err != nil {
 				cumulativeErr = errors.Join(cumulativeErr, err)
@@ -189,13 +191,21 @@ func (v *Validation) readAdditionalResourceTypes(dir string) ([]schema.GroupVers
 	return additionalResourceTypes, nil
 }
 
-func resolveConfigDirectory() string {
-	result := defaultConfigDirectory
+/*
+ResolveConfigDirectory returns the directory in which fileName is expected to be located.
+
+If the CONFIG_DIR environment variable is set, it is used.
+Otherwise, /config/ is used if fileName exists there, and the current directory is used if not.
+*/
+func ResolveConfigDirectory(appFs afero.Fs, fileName string) string {
 	configDirectoryOverride := os.Getenv("CONFIG_DIR")
 	if configDirectoryOverride != "" {
-		result = configDirectoryOverride
+		return configDirectoryOverride
 	}
-	return result
+	if exists, _ := afero.Exists(appFs, filepath.Join(defaultConfigDirectory, fileName)); exists {
+		return defaultConfigDirectory
+	}
+	return "."
 }
 
 /*
@@ -235,7 +245,7 @@ func (v *Validation) shouldAbortValidation(ctx context.Context, client K8SProvid
 func (v *Validation) loadConfiguration() {
 	k := koanf.New(".")
 
-	content, err := afero.ReadFile(v.appFs, filepath.Join(resolveConfigDirectory(), configFileName))
+	content, err := afero.ReadFile(v.appFs, filepath.Join(ResolveConfigDirectory(v.appFs, configFileName), configFileName))
 	if err != nil {
 		return
 	}

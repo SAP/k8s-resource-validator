@@ -47,15 +47,9 @@ func main() {
 	}
 
 	// load configuration
-	configDirectory := "."
-	configDirectoryOverride := os.Getenv("CONFIG_DIR")
-	if configDirectoryOverride != "" {
-		configDirectory = configDirectoryOverride
-	}
-
 	k := koanf.New(".")
 
-	k.Load(file.Provider(filepath.Join(configDirectory, "config.yaml")), yaml.Parser())
+	k.Load(file.Provider(filepath.Join(validation.ResolveConfigDirectory(appFs, "config.yaml"), "config.yaml")), yaml.Parser())
 
 	var freshnessThresholdInHours int32 = 24 * 28 // 4 weeks
 	if k.Int("freshness.thresholdInHours") != 0 {
@@ -64,7 +58,7 @@ func main() {
 
 	// instantiate relevant validators
 	var validatorList []common.Validator
-	readinessValidator, err := readiness.NewReadinessValidator(ctx, configDirectory, false)
+	readinessValidator, err := readiness.NewReadinessValidator(ctx, validation.ResolveConfigDirectory(appFs, "readinesslist.yaml"), false)
 	if err == nil {
 		validatorList = append(validatorList, readinessValidator)
 	}
@@ -74,7 +68,7 @@ func main() {
 		validatorList = append(validatorList, freshnessValidator)
 	}
 
-	allowedPodsValidator, err := allowed_pods.NewAllowedPodsValidator(ctx, configDirectory)
+	allowedPodsValidator, err := allowed_pods.NewAllowedPodsValidator(ctx, validation.ResolveConfigDirectory(appFs, "allowlist.yaml"))
 	if err == nil {
 		validatorList = append(validatorList, allowedPodsValidator)
 	}
