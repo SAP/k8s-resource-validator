@@ -89,7 +89,7 @@ validationInstance, err := validation.NewValidation(ctx)
 ```
 
 ## Configuration
-By default, the configuration directory is located in `/config/`. You can change this by setting the `CONFIG_DIR` environment variable.
+Each configuration file is looked up as follows: if the `CONFIG_DIR` environment variable is set, it is used as the configuration directory. Otherwise, `/config/` is used if the file exists there, and the current working directory is used if not.
 
 The configuration directory may contain the following files:
 * `config.yaml` - used for general app configuration, such as `abort` and `exempt` settings. It may also include values for specific validators.
@@ -108,9 +108,80 @@ The Kubernetes Resource Validator validates these built-in Kubernetes [workload]
 * `Job`
 * `CronJob`
 
-In order to support additional resources, you can specify which resources the Kubernetes Resource Validator should handle: Place an `additionalResourceTypes.yaml` file in the default configuration directory.
+In order to support additional resources, you can specify which resources the Kubernetes Resource Validator should handle: Place an `additionalResourceTypes.yaml` file in the configuration directory (see [Configuration](#configuration)).
+
+A resource kind that appears in `readinesslist.yaml` must also be declared in `additionalResourceTypes.yaml` (unless it is a built-in kind). If it is not declared, its readiness is not checked and a warning is logged asking you to add the resource type to `additionalResourceTypes.yaml`.
 
 If you are running in-cluster, you should separately grant the pod running the Kubernetes Resource Validator permissions to read/list these additional resource types (see [RBAC](https://kubernetes.io/docs/reference/access-authn-authz/rbac/)).
+
+## Using as a Go Dependency
+This project can be consumed as a `go` module dependency. Requires the Go version declared in [`go.mod`](../go.mod).
+
+Add it to your application:
+```sh
+go get github.com/SAP/k8s-resource-validator@latest
+```
+
+Then import the packages you need, for example:
+```go
+package main
+
+import (
+	"context"
+	"os"
+	stdlog "log"
+
+	"github.com/go-logr/logr"
+	"github.com/go-logr/stdr"
+	"github.com/spf13/afero"
+
+	"github.com/SAP/k8s-resource-validator/pkg/common"
+	"github.com/SAP/k8s-resource-validator/pkg/validation"
+	"github.com/SAP/k8s-resource-validator/pkg/validators/freshness"
+	"github.com/SAP/k8s-resource-validator/pkg/validators/readiness"
+)
+
+func main() {
+	ctx := context.Background()
+	ctx = logr.NewContext(ctx, stdr.New(stdlog.New(os.Stderr, "", stdlog.LstdFlags)))
+	ctx = context.WithValue(ctx, common.FileSystemContextKey, afero.NewOsFs())
+
+	validationInstance, err := validation.NewValidation(ctx)
+	if err != nil {
+		panic(err)
+	}
+
+	var validators []common.Validator
+
+	readinessValidator, err := readiness.NewReadinessValidator(ctx, "/config/", false)
+	if err == nil {
+		validators = append(validators, readinessValidator)
+	}
+
+	freshnessValidator, err := freshness.NewFreshnessValidator(ctx, 24*28)
+	if err == nil {
+		validators = append(validators, freshnessValidator)
+	}
+
+	violations, err := validationInstance.Validate(validators)
+	if err != nil {
+		stdlog.Println(err)
+	}
+
+	if err := validation.LogViolations(ctx, violations, 0); err != nil {
+		stdlog.Println(err)
+	}
+}
+```
+
+The packages intended for consumers are:
+* [`pkg/validation`](../pkg/validation/) - creates the validation, fetches resources and logs violations
+* [`pkg/validators/...`](../pkg/validators/) - built-in validators (see [Built-In Validators](#built-in-validators))
+* [`pkg/common`](../pkg/common/) - the `Validator` interface and shared types, for implementing [custom validators](#custom-validators)
+
+The `ctx` passed to the constructors must contain a `logr.Logger` (see [Logging](#logging)) and an `afero.Fs` under `common.FileSystemContextKey`.
+
+[`cmd/sample.go`](../cmd/sample.go) is a complete example of this usage.
 
 ## Running the Application
 This repo is a `go` library that is meant to be imported by other `go` applications.
