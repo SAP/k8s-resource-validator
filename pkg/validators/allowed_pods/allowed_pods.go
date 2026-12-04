@@ -65,7 +65,7 @@ func (v *AllowedPodsValidator) Validate(resources []unstructured.Unstructured) (
 	for _, pod := range pods {
 		namespace, name := pod.GetNamespace(), pod.GetName()
 		if common.IsExempt(pod) {
-			v.logger.V(2).Info(fmt.Sprintf("is exempt: %s/%s", namespace, name))
+			v.logger.Info(fmt.Sprintf("pod exempted from allowed-pods validation: %s/%s", namespace, name))
 			continue
 		}
 
