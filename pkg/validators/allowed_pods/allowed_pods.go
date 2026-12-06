@@ -4,11 +4,13 @@ import (
 	"context"
 	"fmt"
 	"path/filepath"
+	"strings"
 
 	"github.com/SAP/k8s-resource-validator/pkg/common"
 	"github.com/go-logr/logr"
 	"github.com/spf13/afero"
 	"gopkg.in/yaml.v3"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 )
 
@@ -68,16 +70,89 @@ func (v *AllowedPodsValidator) Validate(resources []unstructured.Unstructured) (
 			v.logger.V(2).Info(fmt.Sprintf("is exempt: %s/%s", namespace, name))
 			continue
 		}
-
-		if isInAllowlist(resources, allowlist, pod) {
+		result := checkAllowlist(resources, allowlist, pod)
+		if result.allowed {
 			v.logger.V(2).Info(fmt.Sprintf("found in allowlist: %s/%s", namespace, name))
 			v.allowedPods = append(v.allowedPods, pod)
 			continue
 		}
-		violation := common.NewViolation(pod, "NOT found in allowlist", 1, ValidatorName)
+		message := buildViolationMessage(pod, result)
+		violation := common.NewViolation(pod, message, 1, ValidatorName)
 		violations = append(violations, violation)
 	}
 	return violations, nil
+}
+
+func buildViolationMessage(pod unstructured.Unstructured, result allowlistResult) string {
+	parts := []string{"NOT found in allowlist"}
+
+	rootNames := []string{}
+	for _, root := range result.roots {
+		name := root.GetName()
+		if root.GetNamespace() != "" {
+			name = root.GetNamespace() + "/" + name
+		}
+		rootNames = append(rootNames, root.GetKind()+" "+name)
+	}
+	if len(rootNames) == 0 {
+		parts = append(parts, "root=unknown")
+	} else {
+		parts = append(parts, "roots=["+strings.Join(rootNames, ", ")+"]")
+	}
+	for _, issue := range result.issues {
+		parts = append(parts, "issue="+issue)
+	}
+	images, invalidImages := readContainerImages(pod, "containers")
+	if len(images) > 0 {
+		parts = append(parts, "images=["+strings.Join(images, ", ")+"]")
+	}
+	if invalidImages {
+		parts = append(parts, "some container images could not be read")
+	}
+	initImages, invalidInitImages := readContainerImages(pod, "initContainers")
+	if len(initImages) > 0 {
+		parts = append(parts, "initImages=["+strings.Join(initImages, ", ")+"]")
+	}
+	if invalidInitImages {
+		parts = append(parts, "some init-container images could not be read")
+	}
+	serviceAccount, found, err := unstructured.NestedString(
+		pod.Object, "spec", "serviceAccountName",
+	)
+	if err != nil {
+		parts = append(parts, "service account could not be read")
+	} else if !found || serviceAccount == "" {
+		parts = append(parts, "serviceAccount=not provided")
+	} else {
+		parts = append(parts, "serviceAccount="+serviceAccount)
+	}
+
+	return strings.Join(parts, "; ")
+}
+
+func readContainerImages(pod unstructured.Unstructured, field string) (images []string, invalidData bool) {
+	containers, _, err := unstructured.NestedSlice(pod.Object, "spec", field)
+	if err != nil {
+		return nil, true
+	}
+
+	images = make([]string, 0, len(containers))
+	for _, container := range containers {
+		fields, ok := container.(map[string]interface{})
+		if !ok {
+			invalidData = true
+			continue
+		}
+
+		image, ok := fields["image"].(string)
+		if !ok || image == "" {
+			invalidData = true
+			continue
+		}
+
+		images = append(images, image)
+	}
+	return images, invalidData
 }
 
 func (v *AllowedPodsValidator) readAllowlist(dir string) ([]AllowlistItem, error) {
@@ -99,32 +174,146 @@ func (v *AllowedPodsValidator) readAllowlist(dir string) ([]AllowlistItem, error
 	return allowlist, nil
 }
 
-func isInAllowlist(allResources []unstructured.Unstructured, allowlist []unstructured.Unstructured, item unstructured.Unstructured) bool {
-	idx := common.IndexFunc(allowlist, func(itemIter unstructured.Unstructured) bool {
-		return item.GetKind() == itemIter.GetKind() &&
-			item.GetName() == itemIter.GetName() &&
-			item.GetNamespace() == itemIter.GetNamespace()
-	})
+func matchesAllowlist(allowlist []unstructured.Unstructured, item unstructured.Unstructured) bool {
+	return common.IndexFunc(allowlist, func(entry unstructured.Unstructured) bool {
+		return item.GetKind() == entry.GetKind() &&
+			item.GetName() == entry.GetName() &&
+			item.GetNamespace() == entry.GetNamespace()
+	}) != -1
+}
 
-	if idx > -1 {
-		return true
+type allowlistResult struct {
+	allowed bool
+	roots   []unstructured.Unstructured
+	issues  []string
+}
+
+func checkAllowlist(allResources []unstructured.Unstructured, allowlist []unstructured.Unstructured, item unstructured.Unstructured) allowlistResult {
+	if matchesAllowlist(allowlist, item) {
+		return allowlistResult{allowed: true}
 	}
 
 	ownerReferences, err := common.GetOwnerReferences(allResources, item)
-	if err == nil {
-		for _, s := range ownerReferences {
-			owner := unstructured.Unstructured{}
-			owner.SetName(s.Name)
-			owner.SetNamespace(item.GetNamespace())
-			owner.SetKind(s.Kind)
-			found := isInAllowlist(allResources, allowlist, owner)
-			if found {
-				return true
-			}
+	if err != nil {
+		return allowlistResult{}
+	}
+	if len(ownerReferences) == 0 {
+		return allowlistResult{
+			roots: []unstructured.Unstructured{item},
 		}
 	}
+	result := allowlistResult{}
+	seenRoots := make(map[[3]string]bool)
+	for _, reference := range ownerReferences {
+		resolution := resolveOwner(allResources, item.GetNamespace(), reference)
+		owner := resolution.owner
 
-	return false
+		if matchesAllowlist(allowlist, owner) {
+			return allowlistResult{allowed: true}
+		}
+
+		if !resolution.resolved {
+			result.issues = append(result.issues,
+				fmt.Sprintf(
+					"%s %s/%s references %s %s/%s: %s",
+					item.GetKind(), item.GetNamespace(), item.GetName(),
+					owner.GetKind(), owner.GetNamespace(), owner.GetName(),
+					resolution.reason,
+				),
+			)
+			continue
+		}
+
+		found := checkAllowlist(allResources, allowlist, owner)
+		if found.allowed {
+			return allowlistResult{allowed: true}
+		}
+
+		for _, root := range found.roots {
+			key := [3]string{
+				root.GetKind(),
+				root.GetNamespace(),
+				root.GetName(),
+			}
+			if !seenRoots[key] {
+				seenRoots[key] = true
+				result.roots = append(result.roots, root)
+			}
+		}
+
+		result.issues = append(result.issues, found.issues...)
+	}
+
+	return result
+}
+
+type ownerResolution struct {
+	owner    unstructured.Unstructured
+	resolved bool
+	reason   string
+}
+
+func resolveOwner(allResources []unstructured.Unstructured, namespace string, reference metav1.OwnerReference) ownerResolution {
+	owner := unstructured.Unstructured{}
+	owner.SetName(reference.Name)
+	owner.SetNamespace(namespace)
+	owner.SetKind(reference.Kind)
+	reason := "owner not found in collected resources"
+
+	if reference.UID == "" {
+		index := common.IndexFunc(allResources, func(resource unstructured.Unstructured) bool {
+			return resource.GetKind() == reference.Kind &&
+				resource.GetName() == reference.Name &&
+				resource.GetNamespace() == namespace
+		})
+		if index != -1 {
+			return ownerResolution{
+				owner:    allResources[index],
+				resolved: true,
+			}
+		}
+		return ownerResolution{owner: owner, reason: reason}
+	}
+
+	matchesOwner := func(resource unstructured.Unstructured) bool {
+		return resource.GetKind() == reference.Kind &&
+			resource.GetName() == reference.Name &&
+			(resource.GetNamespace() == namespace ||
+				resource.GetNamespace() == "")
+	}
+	ownerIndex := common.IndexFunc(allResources, func(resource unstructured.Unstructured) bool {
+		return resource.GetUID() == reference.UID &&
+			resource.GetKind() == reference.Kind &&
+			resource.GetName() == reference.Name
+	})
+	if ownerIndex != -1 {
+		resource := allResources[ownerIndex]
+		if resource.GetNamespace() != namespace && resource.GetNamespace() != "" {
+			return ownerResolution{
+				owner: owner,
+				reason: fmt.Sprintf(
+					"cross-namespace owner reference (child=%s, owner=%s)",
+					namespace, resource.GetNamespace(),
+				),
+			}
+		}
+		return ownerResolution{owner: resource, resolved: true}
+	}
+
+	replacementIndex := common.IndexFunc(allResources, func(resource unstructured.Unstructured) bool {
+		return matchesOwner(resource) &&
+			resource.GetAPIVersion() == reference.APIVersion &&
+			resource.GetUID() != "" &&
+			resource.GetUID() != reference.UID
+	})
+	if replacementIndex != -1 {
+		reason = fmt.Sprintf(
+			"owner UID mismatch (referenced=%s, collected=%s)",
+			reference.UID, allResources[replacementIndex].GetUID(),
+		)
+	}
+
+	return ownerResolution{owner: owner, reason: reason}
 }
 
 func allowListToUnstructured(allowList []AllowlistItem) []unstructured.Unstructured {
