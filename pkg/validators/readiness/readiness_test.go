@@ -145,6 +145,7 @@ var _ = Describe("Readiness", func() {
 			violationsArray, err := readinessValidator.Validate([]unstructured.Unstructured{readinessUnstructuredResource})
 			Expect(err).To(Succeed())
 			Expect(violationsArray).To(HaveLen(1))
+			Expect(violationsArray[0].Message).To(Equal("readiness violation: resource not found"))
 		})
 
 		It("resource kind not declared in additional resource types is not checked", func() {

@@ -77,7 +77,7 @@ func (v *ReadinessValidator) Validate(resources []unstructured.Unstructured) ([]
 			if v.ignoreMissingResources {
 				v.logger.V(2).Info("could not find readinesslist item, but set to ignore")
 			} else {
-				violation := common.NewViolation(*resource, "readiness violation", 1, ValidatorName)
+				violation := common.NewViolation(*resource, "readiness violation: resource not found", 1, ValidatorName)
 				violations = append(violations, violation)
 			}
 			continue
@@ -97,7 +97,7 @@ func (v *ReadinessValidator) Validate(resources []unstructured.Unstructured) ([]
 			v.logger.V(2).Info(fmt.Sprintf("resource Kind: %s Name: %s Namespace: %s is ready",
 				resource.GetKind(), resource.GetName(), resource.GetNamespace()))
 		} else {
-			violation := common.NewViolation(*resource, "readiness violation", 1, ValidatorName)
+			violation := common.NewViolation(*resource, "readiness violation: resource is not ready", 1, ValidatorName)
 			violations = append(violations, violation)
 		}
 	}

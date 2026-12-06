@@ -44,7 +44,7 @@ func (v *FreshnessValidator) Validate(resources []unstructured.Unstructured) (vi
 
 	for _, p := range pods {
 		if common.IsExempt(p) {
-			v.logger.V(2).Info(fmt.Sprint("is exempt from checking for freshness:", p.GetNamespace(), p.GetName()))
+			v.logger.V(2).Info(fmt.Sprintf("is exempt from checking for freshness: %s/%s", p.GetNamespace(), p.GetName()))
 		} else {
 			podIsStale := isPodStale(p, v.freshnessThresholdInHours)
 			if podIsStale {
