@@ -50,7 +50,17 @@ var _ = Describe("Privileged Pods", func() {
 		}
 		excessiveCapabilitySecurityContext = &corev1.SecurityContext{
 			Capabilities: &corev1.Capabilities{
-				Add: []corev1.Capability{"CAP_SYS_ADMIN"},
+				Add: []corev1.Capability{"SYS_ADMIN"},
+			},
+		}
+		sysTimeCapabilitySecurityContext = &corev1.SecurityContext{
+			Capabilities: &corev1.Capabilities{
+				Add: []corev1.Capability{"SYS_TIME"},
+			},
+		}
+		sysBootCapabilitySecurityContext = &corev1.SecurityContext{
+			Capabilities: &corev1.Capabilities{
+				Add: []corev1.Capability{"SYS_BOOT"},
 			},
 		}
 		procMountUnmaskSecurityContext = &corev1.SecurityContext{
@@ -163,7 +173,9 @@ var _ = Describe("Privileged Pods", func() {
 			Expect(mayPrivilegedReason).To(Equal(privilegedReasonMsg))
 		},
 			Entry("when one of the containers run in privileged mode", privilegedSecurityContext, privilegedValTrueReason),
-			Entry("when one of the containers run with 'CAP_SYS_ADMIN' capability", excessiveCapabilitySecurityContext, fmt.Sprintf(privilegedReasonTpl, "capabilities", "CAP_SYS_ADMIN")),
+			Entry("when one of the containers run with 'SYS_ADMIN' capability", excessiveCapabilitySecurityContext, fmt.Sprintf(privilegedReasonTpl, "capabilities", "SYS_ADMIN")),
+			Entry("when one of the containers run with 'SYS_TIME' capability", sysTimeCapabilitySecurityContext, fmt.Sprintf(privilegedReasonTpl, "capabilities", "SYS_TIME")),
+			Entry("when one of the containers run with 'SYS_BOOT' capability", sysBootCapabilitySecurityContext, fmt.Sprintf(privilegedReasonTpl, "capabilities", "SYS_BOOT")),
 			Entry("when one of the containers run with security context procMount different from 'Default'", procMountUnmaskSecurityContext, fmt.Sprintf(privilegedReasonTpl, "ProcMount", "Unmasked")),
 			Entry("when one of the containers run with security context which allow privilege escalation", privilegedEscalationSecurityContext, fmt.Sprintf(privilegedReasonTpl, "AllowPrivilegeEscalation", "true")),
 		)
