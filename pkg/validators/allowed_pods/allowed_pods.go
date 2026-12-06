@@ -258,10 +258,19 @@ func resolveOwner(allResources []unstructured.Unstructured, namespace string, re
 				resource.GetNamespace() == "")
 	}
 	ownerIndex := common.IndexFunc(allResources, func(resource unstructured.Unstructured) bool {
-		return resource.GetUID() == reference.UID && matchesOwner(resource)
+		return resource.GetUID() == reference.UID &&
+			resource.GetKind() == reference.Kind &&
+			resource.GetName() == reference.Name
 	})
 	if ownerIndex != -1 {
-		return allResources[ownerIndex], allResources, reason
+		resource := allResources[ownerIndex]
+		if resource.GetNamespace() != namespace && resource.GetNamespace() != "" {
+			return owner, nil, fmt.Sprintf(
+				"cross-namespace owner reference (child=%s, owner=%s)",
+				namespace, resource.GetNamespace(),
+			)
+		}
+		return resource, allResources, reason
 	}
 
 	replacementIndex := common.IndexFunc(allResources, func(resource unstructured.Unstructured) bool {

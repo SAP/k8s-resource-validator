@@ -252,7 +252,7 @@ var _ = Describe("Allowed Pods", func() {
 			Expect(result.roots).To(BeEmpty())
 			Expect(result.issues).To(ConsistOf(
 				"Pod namespace/test-pod references Deployment namespace/test-owner: " +
-					"owner not found in collected resources",
+					"cross-namespace owner reference (child=namespace, owner=other-namespace)",
 			))
 		})
 
