@@ -141,15 +141,25 @@ func (v *Validation) Validate(validators []common.Validator) ([]common.Violation
 	}
 
 	for _, validator := range validators {
-		newViolations, err := validator.Validate(v.Resources)
-		if err != nil {
-			cumulativeErr = errors.Join(cumulativeErr, err)
-			v.logger.Error(err, validator.GetName())
-		}
-
-		if len(newViolations) > 0 {
-			violations = append(violations, newViolations...)
-		}
+		func() {
+			name := fmt.Sprintf("%T", validator)
+			defer func() {
+				if r := recover(); r != nil {
+					panicErr := fmt.Errorf("validator %s panicked: %v", name, r)
+					cumulativeErr = errors.Join(cumulativeErr, panicErr)
+					v.logger.Error(panicErr, name)
+				}
+			}()
+			name = validator.GetName()
+			newViolations, err := validator.Validate(v.Resources)
+			if err != nil {
+				cumulativeErr = errors.Join(cumulativeErr, err)
+				v.logger.Error(err, name)
+			}
+			if len(newViolations) > 0 {
+				violations = append(violations, newViolations...)
+			}
+		}()
 	}
 
 	return violations, cumulativeErr
