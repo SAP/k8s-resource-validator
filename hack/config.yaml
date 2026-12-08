@@ -5,7 +5,7 @@ abort:
   configMapName: "resource-validation-abort"
   configMapField: "deploying"
 
-# skip allowed and freshness validations for Pods that have a specific label
+# skip allowed pods, freshness, and privileged pods validations for Pods that have a specific label
 # for example, a controller might label certain Pods to indicate that they are managed by that controller
 exempt:
   labelName: "helmcharts.helm.cattle.io/chart"

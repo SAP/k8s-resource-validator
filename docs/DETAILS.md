@@ -15,6 +15,13 @@ Although alternative tools exist that validate Kubernetes resources, we had a sp
 
 The alternatives we evaluated allow defining custom policies declaratively. However, the declarative approach proved restrictive for our purposes, so we opted for a pluggable imperative approach.
 
+## Security Note
+This library is not designed to prevent malicious activity, and it does not authenticate the resources it checks. In particular:
+* Any setting that is read from the cluster or from the configuration directory is trusted. Anyone who can change the configuration, or stop the validator, can change its behavior.
+* [Exempt resources](#exempt-resources) are identified by resource labels, which can be set by whoever creates or updates the resource. Exemptions are not an authorization decision.
+
+Protecting against malicious actors requires securing access to the cluster API and to the validator's configuration, using mechanisms such as [RBAC](https://kubernetes.io/docs/reference/access-authn-authz/rbac/).
+
 ## Built-In Validators
 This repo contains implementations for several built-in validators:
 
@@ -48,7 +55,13 @@ freshness:
 ```
 
 ### Privileged Pods
-The [privileged pods validator](../pkg/validators/privileged_pods/) issues violations if any pods are running as privileged pods.
+The [privileged pods validator](../pkg/validators/privileged_pods/) issues violations if any pods are running as privileged pods. A pod is considered privileged if any of its init, regular, or ephemeral containers has one of the following settings in its `securityContext`:
+* `procMount` is `Unmasked`
+* `allowPrivilegeEscalation` is `true`
+* `privileged` is `true`
+* `capabilities.add` includes `CAP_SYS_ADMIN`
+
+Pods that are exempt or listed in the `allowlist` are skipped.
 
 ## Custom Validators
 You can create your own validation logic by implementing the [`Validator`](../pkg/common/types.go) interface.
@@ -56,9 +69,11 @@ You can create your own validation logic by implementing the [`Validator`](../pk
 ## Exempt Resources
 Certain resources can be exempt from validation. This is done by placing a specific `label` with a specific value on that resource.
 
-The name of that `label` and its value are configurable via the `exempt.labelName` and `exempt.labelValue` configuration fields.
+Exemption is disabled by default. To enable it, set both the `exempt.labelName` and `exempt.labelValue` configuration fields. Only one label name and value pair can be configured.
 
-Note that the validator you run must support this feature for the resource to actually be exempt from validation.
+Exemptions are based on labels set on the resource itself. Anyone who can create or update the resource can add the label, so exemptions are intended for intentional exclusions by trusted administrators and CI pipelines, not as a security control. Each exemption is logged at the info level.
+
+Note that the validator you run must support this feature for the resource to actually be exempt from validation. The allowed pods, freshness, and privileged pods validators support exemptions. The readiness validator does not.
 
 ## Aborting Validations
 Occasionally, the target Kubernetes cluster might yield inconsistent validation results. For example, running pods might not the allowlist during deployment of resources to the cluster.
@@ -89,13 +104,37 @@ validationInstance, err := validation.NewValidation(ctx)
 ```
 
 ## Configuration
-Each configuration file is looked up as follows: if the `CONFIG_DIR` environment variable is set, it is used as the configuration directory. Otherwise, `/config/` is used if the file exists there, and the current working directory is used if not.
+Each configuration file is looked up separately, in the first of the following locations that applies:
+1. The directory set in the `CONFIG_DIR` environment variable, if it is set.
+2. `/config/`, if the file exists there.
+3. The current working directory.
 
 The configuration directory may contain the following files:
 * `config.yaml` - used for general app configuration, such as `abort` and `exempt` settings. It may also include values for specific validators.
 * `additionalResourceTypes.yaml` - used to determine which resource kinds to include in validations.
 * `allowlist.yaml` - used by the built-in allowed pods validator.
 * `readinesslist.yaml` - used by the built-in readiness validator.
+
+An example `config.yaml`, based on [hack/config.yaml](../hack/config.yaml):
+
+```yaml
+# abort all validations if the value of a specific field of a specific ConfigMap is set to "true"
+# this is useful in case the state of cluster resources is in transition (e.g. during deployment)
+abort:
+  configMapNamespace: "default"
+  configMapName: "resource-validation-abort"
+  configMapField: "deploying"
+
+# skip allowed pods, freshness, and privileged pods validations for Pods that have a specific label
+# for example, a controller might label certain Pods to indicate that they are managed by that controller
+exempt:
+  labelName: "helmcharts.helm.cattle.io/chart"
+  labelValue: "traefik"
+
+# resource age, above which, it is defined as stale
+freshness:
+  thresholdInHours: 672
+```
 
 ## Resource Kinds
 The Kubernetes Resource Validator validates these built-in Kubernetes [workload](https://kubernetes.io/docs/concepts/workloads/) resources:
@@ -213,9 +252,7 @@ However, if you wish to run the Kubernetes Resource Validator from a CI environm
 * Set the value of the `KUBECONFIG` environment variable to point to the location of your cluster's `kubeconfig` file.
   
   If the above fails, the Kubernetes Resource Validator will attempt to connect to a cluster based on the `config` file in your homedir's `.kube` directory.
-* Set the value of the `CONFIG_DIR` environment variable to point to the location where your configuration files reside (`config.yaml`, `allowlist.yaml`, `readinesslist.yaml`, etc.)
-
-Place the `allowlist.yaml` and `readinesslist.yaml` files in some directory (e.g. `/home/config`) and run the validator application with environment variable `CONFIG_DIR` set to that directory:
+* Set the value of the `CONFIG_DIR` environment variable to the directory where your configuration files reside (`config.yaml`, `allowlist.yaml`, `readinesslist.yaml`, etc.). For example, with the files in `/home/config`:
   ```sh
   CONFIG_DIR=/home/config ./bin/k8s-resource-validator
   ```
