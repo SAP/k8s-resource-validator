@@ -14,3 +14,6 @@ exempt:
 # resource age, above which, it is defined as stale
 freshness:
   thresholdInHours: 672
+
+logging:
+  verbosity: 1
