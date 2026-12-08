@@ -59,7 +59,7 @@ The [privileged pods validator](../pkg/validators/privileged_pods/) issues viola
 * `procMount` is `Unmasked`
 * `allowPrivilegeEscalation` is `true`
 * `privileged` is `true`
-* `capabilities.add` includes `CAP_SYS_ADMIN`
+* `capabilities.add` includes any of the following: `SYS_ADMIN`, `NET_ADMIN`, `SYS_PTRACE`, `SYS_MODULE`, `DAC_OVERRIDE`, `DAC_READ_SEARCH`, `SYS_RAWIO`, `SETUID`, `SETGID`, `SYS_TIME`, `SYS_BOOT`
 
 Pods that are exempt or listed in the `allowlist` are skipped.
 
