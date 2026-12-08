@@ -3,14 +3,16 @@
 # Kubernetes Resource Validator
 
 ## Description
-A Go library that retrieves resources from a Kubernetes cluster and verifies their validity. Invalid resources are logged as such.
+The purpose of the Kubernetes Resource Validator is to detect resources deployed unintentionally by administrators or CI pipelines.
+
+It retrieves resources from a Kubernetes cluster and verifies their validity. Invalid resources are logged as such.
+
+The validation logic is written in [Go](https://go.dev/doc/install) and can run in-cluster or out-of-cluster. It can be consumed as a Go library or run as a standalone application.
 
 **Note:** If a malicious actor gains write access to your cluster's API, they could change the Kubernetes Resource Validator's settings, or even prevent the validator from running. [Keep your cluster secure](https://kubernetes.io/docs/tasks/administer-cluster/securing-a-cluster/)!
 
 ## Requirements
-This repo is a [Go](https://go.dev/doc/install) library that is meant to be imported by other Go applications.
-
-For detailed information about setup and usage see [here](docs/DETAILS.md).
+For detailed information about requirements, setup and usage see [here](docs/DETAILS.md).
 
 ## Contributing
 This project is open to feature requests/suggestions, bug reports etc. via [GitHub issues](https://github.com/SAP/k8s-resource-validator/issues). Contribution and feedback are encouraged and always welcome. For more information about how to contribute, the project structure, as well as additional contribution information, see our [Contribution Guidelines](CONTRIBUTING.md).

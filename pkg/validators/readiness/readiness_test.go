@@ -145,6 +145,22 @@ var _ = Describe("Readiness", func() {
 			violationsArray, err := readinessValidator.Validate([]unstructured.Unstructured{readinessUnstructuredResource})
 			Expect(err).To(Succeed())
 			Expect(violationsArray).To(HaveLen(1))
+			Expect(violationsArray[0].Message).To(Equal("readiness violation: resource not found"))
+		})
+
+		It("resource kind not declared in additional resource types is not checked", func() {
+			readinessValidator, err := NewReadinessValidator(ctx, configDirectory, false)
+			Expect(err).To(Succeed())
+
+			readinessListItemsAsString := fmt.Sprintf("- name: %s\n  namespace: %s\n  kind: %s\n",
+				"default", namespace, "Istio",
+			)
+			_ = afero.WriteFile(appFs, filepath.Join(configDirectory, readinesslistFile), []byte(readinessListItemsAsString), 0644)
+			readinessValidator.(common.FetchedKindsAware).SetFetchedKinds(map[string]bool{common.KIND_POD: true})
+
+			violationsArray, err := readinessValidator.Validate([]unstructured.Unstructured{readinessUnstructuredResource})
+			Expect(err).To(Succeed())
+			Expect(violationsArray).To(HaveLen(0))
 		})
 
 		It("condition entry is a scalar (not a map) - treated as not ready, no panic", func() {

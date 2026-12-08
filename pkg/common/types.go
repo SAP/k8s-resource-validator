@@ -17,6 +17,14 @@ type Validator interface {
 	GetName() string
 }
 
+/*
+FetchedKindsAware is an optional interface for validators that need to know which resource kinds were fetched.
+Validation calls SetFetchedKinds() before calling Validate().
+*/
+type FetchedKindsAware interface {
+	SetFetchedKinds(kinds map[string]bool)
+}
+
 type Violation struct {
 	Message       string                     // an error describing the violation
 	Resource      *unstructured.Unstructured // the violating resource

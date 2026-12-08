@@ -44,10 +44,15 @@ type ReadinessValidator struct {
 	configDir              string
 	logger                 logr.Logger
 	ignoreMissingResources bool
+	fetchedKinds           map[string]bool
 }
 
 func (v *ReadinessValidator) GetName() string {
 	return ValidatorName
+}
+
+func (v *ReadinessValidator) SetFetchedKinds(kinds map[string]bool) {
+	v.fetchedKinds = kinds
 }
 
 // validates all the resources from readinesslist are ready
@@ -64,10 +69,15 @@ func (v *ReadinessValidator) Validate(resources []unstructured.Unstructured) ([]
 	for _, readinesslistItem := range readinesslist {
 		resource, found := getReadinesslistItemResource(resources, readinesslistItem)
 		if !found {
+			if v.fetchedKinds != nil && !v.fetchedKinds[readinesslistItem.Kind] {
+				v.logger.Info("warning: kind is not declared in additionalResourceTypes.yaml, so readiness was NOT checked; add the resource type to additionalResourceTypes.yaml",
+					"kind", readinesslistItem.Kind, "name", readinesslistItem.Name, "namespace", readinesslistItem.Namespace)
+				continue
+			}
 			if v.ignoreMissingResources {
 				v.logger.V(2).Info("could not find readinesslist item, but set to ignore")
 			} else {
-				violation := common.NewViolation(*resource, "readiness violation", 1, ValidatorName)
+				violation := common.NewViolation(*resource, "readiness violation: resource not found", 1, ValidatorName)
 				violations = append(violations, violation)
 			}
 			continue
@@ -87,7 +97,7 @@ func (v *ReadinessValidator) Validate(resources []unstructured.Unstructured) ([]
 			v.logger.V(2).Info(fmt.Sprintf("resource Kind: %s Name: %s Namespace: %s is ready",
 				resource.GetKind(), resource.GetName(), resource.GetNamespace()))
 		} else {
-			violation := common.NewViolation(*resource, "readiness violation", 1, ValidatorName)
+			violation := common.NewViolation(*resource, "readiness violation: resource is not ready", 1, ValidatorName)
 			violations = append(violations, violation)
 		}
 	}
