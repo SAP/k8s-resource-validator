@@ -88,7 +88,7 @@ func (v *Validation) preValidate() (bool, error) {
 			var err error
 			v.Client, err = getClient()
 			if err != nil {
-				v.logger.Error(err, "unable to create client")
+				common.LogSystemError(v.logger, err, "unable to create client")
 				return false, err
 			}
 		}
@@ -105,11 +105,11 @@ func (v *Validation) preValidate() (bool, error) {
 		if v.abortFunc == nil {
 			shouldAbort, abortMessage, err := v.shouldAbortValidation(v.ctx, *v.Client)
 			if err != nil {
-				v.logger.Error(err, "error determining whether should abort the validation")
+				common.LogSystemError(v.logger, err, "error determining whether should abort the validation")
 				return true, err
 			}
 
-			v.logger.V(2).Info(abortMessage)
+			common.LogSystem(v.logger, common.VerbositySkipped, abortMessage)
 			if shouldAbort {
 				return true, nil
 			}
@@ -147,14 +147,14 @@ func (v *Validation) Validate(validators []common.Validator) ([]common.Violation
 				if r := recover(); r != nil {
 					panicErr := fmt.Errorf("validator %s panicked: %v", name, r)
 					cumulativeErr = errors.Join(cumulativeErr, panicErr)
-					v.logger.Error(panicErr, name)
+					common.LogSystemError(v.logger, panicErr, "validator panicked", "validator", name)
 				}
 			}()
 			name = validator.GetName()
 			newViolations, err := validator.Validate(v.Resources)
 			if err != nil {
 				cumulativeErr = errors.Join(cumulativeErr, err)
-				v.logger.Error(err, name)
+				common.LogSystemError(v.logger, err, "validator failed", "validator", name)
 			}
 			if len(newViolations) > 0 {
 				violations = append(violations, newViolations...)
@@ -173,15 +173,15 @@ func (v *Validation) readAdditionalResourceTypes(dir string) ([]schema.GroupVers
 	content, err := afero.ReadFile(v.appFs, additionalResourceTypesFullPath)
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
-			v.logger.V(0).Info("couldn't find additional resource types file", additionalResourceTypesFullPath)
+			common.LogSystem(v.logger, common.VerbositySkipped, "couldn't find additional resource types file", "path", additionalResourceTypesFullPath)
 			return nil, nil
 		}
-		v.logger.Error(err, "couldn't read additional resource types file")
+		common.LogSystemError(v.logger, err, "couldn't read additional resource types file", "path", additionalResourceTypesFullPath)
 		return nil, err
 	} else {
 		err := yaml.Unmarshal(content, &additionalResourceTypes)
 		if err != nil {
-			v.logger.Error(err, "couldn't parse additional resource types file")
+			common.LogSystemError(v.logger, err, "couldn't parse additional resource types file", "path", additionalResourceTypesFullPath)
 			return nil, err
 		}
 	}

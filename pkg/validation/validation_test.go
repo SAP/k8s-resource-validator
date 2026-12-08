@@ -151,6 +151,39 @@ var _ = Describe("k8s-resource-validator tests", func() {
 		Expect(out).To(ContainSubstring(resourceName))
 	})
 
+	It("write violations to log in structured format", func() {
+		resource := &unstructured.Unstructured{}
+		resource.SetAPIVersion("v1")
+		resource.SetKind(common.KIND_POD)
+		resource.SetName("res-name")
+		resource.SetNamespace("res-namespace")
+		errorViolation := common.Violation{Message: "details-text", ValidatorName: "val-name", Resource: resource, Level: 0}
+		infoViolation := common.Violation{Message: "details-text", ValidatorName: "val-name", Resource: resource, Level: 1}
+
+		logLengthBefore := len(logBuffer.String())
+		err := LogViolations(ctx, []common.Violation{errorViolation, infoViolation}, 0, WithFormat(FormatStructured))
+		Expect(err).To(Succeed())
+
+		out := logBuffer.String()[logLengthBefore:]
+		Expect(out).NotTo(ContainSubstring("deprecated"))
+		Expect(out).NotTo(ContainSubstring("violations"))
+		Expect(out).To(ContainSubstring(`severity error`))
+		Expect(out).To(ContainSubstring(`severity info`))
+		Expect(out).To(ContainSubstring(`verbosity 1`))
+		Expect(out).To(ContainSubstring(`component k8s-resource-validator`))
+		Expect(out).To(ContainSubstring(`kind Pod`))
+		Expect(out).To(ContainSubstring(`name res-name`))
+		Expect(out).To(ContainSubstring(`namespace res-namespace`))
+		Expect(out).To(ContainSubstring(`validator val-name`))
+		Expect(out).To(ContainSubstring(`details details-text`))
+	})
+
+	It("warns about the deprecated legacy format", func() {
+		logLengthBefore := len(logBuffer.String())
+		Expect(LogViolations(ctx, []common.Violation{}, 0)).To(Succeed())
+		Expect(logBuffer.String()[logLengthBefore:]).To(ContainSubstring("deprecated"))
+	})
+
 	It("write to log with no violations", func() {
 		violations := []common.Violation{}
 

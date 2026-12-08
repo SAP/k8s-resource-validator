@@ -2,7 +2,6 @@ package freshness
 
 import (
 	"context"
-	"fmt"
 	"time"
 
 	"github.com/go-logr/logr"
@@ -44,14 +43,16 @@ func (v *FreshnessValidator) Validate(resources []unstructured.Unstructured) (vi
 
 	for _, p := range pods {
 		if common.IsExempt(p) {
-			v.logger.V(2).Info(fmt.Sprint("is exempt from checking for freshness:", p.GetNamespace(), p.GetName()))
+			common.LogSystem(v.logger, common.VerbositySkipped, "is exempt from checking for freshness",
+				common.ResourceFields(p.GetKind(), p.GetName(), p.GetNamespace())...)
 		} else {
 			podIsStale := isPodStale(p, v.freshnessThresholdInHours)
 			if podIsStale {
 				violation := common.NewViolation(p, "Pod is stale", 1, ValidatorName)
 				violations = append(violations, violation)
 			} else {
-				v.logger.V(3).Info(fmt.Sprintf("pod is fresh: %s/%s", p.GetNamespace(), p.GetName()))
+				common.LogSystem(v.logger, common.VerbosityValid, "pod is fresh",
+					common.ResourceFields(p.GetKind(), p.GetName(), p.GetNamespace())...)
 			}
 		}
 	}

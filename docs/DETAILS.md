@@ -88,7 +88,27 @@ ctx = logr.NewContext(ctx, logger)
 validationInstance, err := validation.NewValidation(ctx)
 ```
 
-## Configuration
+### Log format
+Every line written by this library has a `component` field with the value `k8s-resource-validator`, and a short `msg`: `violation` for violations and `system` for everything else. The free text of a system line is in its `details` field.
+
+`validation.LogViolations()` writes violations in a deprecated legacy format by default (and logs a deprecation warning). To get one key/value pair per field, pass `validation.WithFormat(validation.FormatStructured)`:
+
+```
+"level"=1 "msg"="violation" "component"="k8s-resource-validator" "severity"="info" "verbosity"=1 "kind"="Pod" "name"="uog-58bdd74d5c-2jg9n" "namespace"="default" "validator"="built-in:readiness" "details"="readiness violation: resource not found"
+```
+
+The output format (key=value, JSON, etc.) is determined by the `logr` implementation you choose. The sample application accepts `--output text|json`.
+
+### Verbosity levels
+| Level | Meaning |
+| --- | --- |
+| 0 | violations that are errors |
+| 1 | violations that are warnings/info; system warnings |
+| 2 | skipped checks that may hide violations (e.g. exempt resources); system messages about misconfiguration or missing configuration files |
+| 3 | checks that resulted in a valid state; system messages that things worked |
+
+In the sample application, set the verbosity with `logging.verbosity` in `config.yaml` or with the `--verbosity` argument (which takes precedence). The default is 2.
+
 By default, the configuration directory is located in `/config/`. You can change this by setting the `CONFIG_DIR` environment variable.
 
 The configuration directory may contain the following files:

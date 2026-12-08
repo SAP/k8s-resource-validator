@@ -72,7 +72,8 @@ func (v *PrivilegedPodsValidator) Validate(resources []unstructured.Unstructured
 	for _, pod := range pods {
 		namespace, name := pod.GetNamespace(), pod.GetName()
 		if common.IsExempt(pod) {
-			v.logger.V(2).Info(fmt.Sprintf("is exempt: %s/%s", namespace, name))
+			common.LogSystem(v.logger, common.VerbositySkipped, "is exempt",
+				common.ResourceFields(pod.GetKind(), name, namespace)...)
 			continue
 		}
 
@@ -80,7 +81,8 @@ func (v *PrivilegedPodsValidator) Validate(resources []unstructured.Unstructured
 			return p.GetName() == pod.GetName() && p.GetNamespace() == pod.GetNamespace() && p.GetKind() == pod.GetKind()
 		})
 		if idx >= 0 {
-			v.logger.V(2).Info(fmt.Sprintf("is exempt: %s/%s", namespace, name))
+			common.LogSystem(v.logger, common.VerbositySkipped, "is exempt",
+				common.ResourceFields(pod.GetKind(), name, namespace)...)
 			continue
 		}
 

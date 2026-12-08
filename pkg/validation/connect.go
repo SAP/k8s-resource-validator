@@ -6,14 +6,15 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/SAP/k8s-resource-validator/pkg/common"
 	"github.com/go-logr/logr"
-	"k8s.io/client-go/kubernetes"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 
 	"k8s.io/client-go/dynamic"
+	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/clientcmd"
 	"k8s.io/client-go/util/homedir"
@@ -87,10 +88,10 @@ func fetchResourcesOfKind(ctx context.Context, client K8SProvider, gvr schema.Gr
 	logger, _ := logr.FromContext(ctx)
 	resources, err := client.Dynamic.Resource(gvr).List(ctx, metav1.ListOptions{})
 	if err != nil {
-		logger.Error(err, "failed to list resource", gvr.Resource)
+		common.LogSystemError(logger, err, "failed to list resource", "resource", gvr.Resource)
 		return nil
 	} else {
-		logger.V(2).Info(fmt.Sprintf("there are %d %s in the cluster", len(resources.Items), gvr.Resource))
+		common.LogSystem(logger, common.VerbosityValid, fmt.Sprintf("there are %d %s in the cluster", len(resources.Items), gvr.Resource))
 		return resources.Items
 	}
 }

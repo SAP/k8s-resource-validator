@@ -1,4 +1,4 @@
-# TODO
+# Output Formatting
 
 ## Structured violation log format
 
@@ -11,7 +11,7 @@
 **Proposed behavior:** pass real key/value pairs, in the same shape for info-level and error-level violations:
 
 ```
-"level"=1 "msg"="violation" "logger"="k8s-resource-validator" "severity"="info" "verbosity"=1 "kind"="Pod" "name"="uog-58bdd74d5c-2jg9n" "namespace"="default" "validator"="built-in:readiness" "details"="readiness violation: resource not found"
+"level"=1 "msg"="violation" "component"="k8s-resource-validator" "severity"="info" "verbosity"=1 "kind"="Pod" "name"="uog-58bdd74d5c-2jg9n" "namespace"="default" "validator"="built-in:readiness" "details"="readiness violation: resource not found"
 ```
 
 Field decisions:
@@ -20,7 +20,7 @@ Field decisions:
 * `details` - the free-text description (replaces `message`). On system lines, the free text moves from `msg` to `details`.
 * `severity` - `info` or `error`. Replaces the "info violations" / "error violations" `msg` values.
 * `verbosity` - the violation's `Level` (0 is the most severe). Emitted explicitly on all violation lines, including errors, which the sink prints without a `level`.
-* `logger` - constant `k8s-resource-validator` on all lines that originate in this project, including system lines, so parsers can filter on it.
+* `component` - constant `k8s-resource-validator` on all lines that originate in this project, including system lines, so parsers can filter on it. It is deliberately not named `logger`: sinks such as funcr's JSON output always write their own `logger` key (the logger name), which would collide.
 * The `k8s-resource-validator: ` name prefix is removed (consumers don't rely on it).
 * `level` is printed by the sink (funcr) on info lines and mirrors `verbosity`. It cannot be suppressed by the library.
 * `kind`, `name`, `namespace` are separate fields wherever a message is about a specific resource, including exempt and "is ready" lines.

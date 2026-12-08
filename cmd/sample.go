@@ -9,6 +9,7 @@ package main
 
 import (
 	"context"
+	"flag"
 	"fmt"
 	stdlog "log"
 	"os"
@@ -16,6 +17,7 @@ import (
 	"strings"
 
 	"github.com/go-logr/logr"
+	"github.com/go-logr/logr/funcr"
 	"github.com/go-logr/stdr"
 	"github.com/knadh/koanf/parsers/yaml"
 	"github.com/knadh/koanf/providers/file"
@@ -31,20 +33,9 @@ import (
 )
 
 func main() {
-	// initialize context with logger and file system
-	ctx := context.Background()
-	stdr.SetVerbosity(2)
-	logger := stdr.New(stdlog.New(os.Stderr, "", stdlog.LstdFlags))
-	ctx = logr.NewContext(ctx, logger)
-
-	appFs := afero.NewOsFs()
-	ctx = context.WithValue(ctx, common.FileSystemContextKey, appFs)
-
-	// create validation instance
-	validationInstance, err := validation.NewValidation(ctx)
-	if err != nil {
-		panic(err)
-	}
+	output := flag.String("output", "text", "output format: text or json")
+	verbosityFlag := flag.Int("verbosity", -1, "log verbosity (0-3); overrides logging.verbosity in config.yaml")
+	flag.Parse()
 
 	// load configuration
 	configDirectory := "."
@@ -56,6 +47,40 @@ func main() {
 	k := koanf.New(".")
 
 	k.Load(file.Provider(filepath.Join(configDirectory, "config.yaml")), yaml.Parser())
+
+	verbosity := common.VerbositySkipped
+	if k.Exists("logging.verbosity") {
+		verbosity = k.Int("logging.verbosity")
+	}
+	if *verbosityFlag >= 0 {
+		verbosity = *verbosityFlag
+	}
+
+	// initialize context with logger and file system
+	ctx := context.Background()
+	var logger logr.Logger
+	switch *output {
+	case "text":
+		stdr.SetVerbosity(verbosity)
+		logger = stdr.New(stdlog.New(os.Stderr, "", stdlog.LstdFlags))
+	case "json":
+		stderrLogger := stdlog.New(os.Stderr, "", 0)
+		logger = funcr.NewJSON(func(obj string) { stderrLogger.Println(obj) },
+			funcr.Options{Verbosity: verbosity, LogTimestamp: true})
+	default:
+		fmt.Fprintf(os.Stderr, "unsupported --output %q: use text or json\n", *output)
+		os.Exit(2)
+	}
+	ctx = logr.NewContext(ctx, logger)
+
+	appFs := afero.NewOsFs()
+	ctx = context.WithValue(ctx, common.FileSystemContextKey, appFs)
+
+	// create validation instance
+	validationInstance, err := validation.NewValidation(ctx)
+	if err != nil {
+		panic(err)
+	}
 
 	var freshnessThresholdInHours int32 = 24 * 28 // 4 weeks
 	if k.Int("freshness.thresholdInHours") != 0 {
@@ -98,7 +123,7 @@ func main() {
 	aggregatedViolations := getCustomViolations(violations)
 
 	// log the violations
-	err = validation.LogViolations(ctx, aggregatedViolations, 0)
+	err = validation.LogViolations(ctx, aggregatedViolations, 0, validation.WithFormat(validation.FormatStructured))
 	if err != nil {
 		fmt.Println(err)
 	}
