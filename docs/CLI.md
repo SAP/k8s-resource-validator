@@ -1,0 +1,51 @@
+# CLI
+
+This project is primarily a `go` library (see [DETAILS.md](DETAILS.md)). The repo also includes a CLI, in [cmd/k8s-resource-validator](../cmd/k8s-resource-validator), that runs the built-in validators against a cluster.
+
+Build it with `make build` (the binary is written to `bin/`), or install it with:
+
+```sh
+go install github.com/SAP/k8s-resource-validator/cmd/k8s-resource-validator@latest
+```
+
+## Connecting to a cluster
+
+See [Running Out-of-Cluster](DETAILS.md#running-out-of-cluster). In short, set `KUBECONFIG` (or use `~/.kube/config`) and set `CONFIG_DIR` to the directory with the configuration files:
+
+```sh
+CONFIG_DIR=/home/config ./bin/k8s-resource-validator
+```
+
+## Flags
+
+| Flag | Default | Meaning |
+| --- | --- | --- |
+| `--output text\|json`, `-o` | `text` | Log format; see [Output format](#output-format). |
+| `--verbosity 0-3` | 2 | Log verbosity; overrides `logging.verbosity` in `config.yaml`. See [Verbosity levels](DETAILS.md#verbosity-levels). |
+| `--help`, `-h` | | Print the usage and exit with 0. |
+
+## Output format
+
+All output, including violations, is written to stderr.
+
+* `text` is key=value output.
+* `json` is [JSON Lines](https://jsonlines.org/): one JSON object per line, not a JSON array. Every line that was printed is valid even if the process is interrupted, and the output can be streamed.
+
+To get a JSON array of all lines, or only the violations:
+
+```sh
+k8s-resource-validator --output json 2>&1 | jq -s .
+k8s-resource-validator -o json 2>&1 | jq 'select(.msg=="violation")'
+```
+
+See [output-formatting.md](decisions/output-formatting.md) for the fields.
+
+## Exit codes
+
+| Exit code | Meaning |
+| --- | --- |
+| 0 | The validation ran completely and found no error-level violations. Info-level violations do not change the exit code. |
+| 1 | The validation ran and found at least one error-level violation. |
+| 2 | The validation could not run completely (for example the cluster is unreachable or a resource type could not be listed), or there is a usage or configuration error. This takes precedence over 1. |
+
+See [exit-codes.md](decisions/exit-codes.md) for the rationale.

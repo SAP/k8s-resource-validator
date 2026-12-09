@@ -49,6 +49,7 @@ Verbosity is configurable in the sample CLI, which currently hardcodes `stdr.Set
 ## Output format
 
 * Add `--output text|json` (same name as `kubectl get -o`) to the sample CLI. `text` (the current key=value output) is the default; `json` is optional (`funcr.NewJSON`).
+* `--output json` means [JSON Lines](https://jsonlines.org/): one JSON object per line, not a JSON array. The output is a log stream written to stderr as events happen. A single array would need an opening `[` first and a closing `]` last, plus knowing which line is last for the commas, so an interrupted run (crash, panic, kill) would leave invalid JSON and nothing parseable, and lines could not be streamed. With JSON Lines every printed line is valid, and log tools ingest it directly. Callers get an array with `jq -s .` and can filter with `jq 'select(.msg=="violation")'`. A kubectl-style result document (for example `{"items": [...]}` on stdout) would be a separate output mode, and is not part of this decision.
 * Add `ts` (timestamp) to the output through the sink (`LogTimestamp` for funcr). The sink owns this field.
 * Library users choose the output format by choosing their logr sink. For the format of the violation lines themselves, add a variadic option to `LogViolations`, for example `LogViolations(ctx, violations, threshold, WithFormat(FormatStructured))`. The signature stays source-compatible.
 

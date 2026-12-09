@@ -2,6 +2,7 @@ package validation
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -84,58 +85,68 @@ func getClient() (*K8SProvider, error) {
 	return &provider, nil
 }
 
-func fetchResourcesOfKind(ctx context.Context, client K8SProvider, gvr schema.GroupVersionResource) []unstructured.Unstructured {
+func fetchResourcesOfKind(ctx context.Context, client K8SProvider, gvr schema.GroupVersionResource) ([]unstructured.Unstructured, error) {
 	logger, _ := logr.FromContext(ctx)
 	resources, err := client.Dynamic.Resource(gvr).List(ctx, metav1.ListOptions{})
 	if err != nil {
 		common.LogSystemError(logger, err, "failed to list resource", "resource", gvr.Resource)
-		return nil
+		return nil, fmt.Errorf("failed to list %s: %w", gvr.Resource, err)
 	} else {
 		common.LogSystem(logger, common.VerbosityValid, fmt.Sprintf("there are %d %s in the cluster", len(resources.Items), gvr.Resource))
-		return resources.Items
+		return resources.Items, nil
 	}
 }
 
-func fetchResources(ctx context.Context, client K8SProvider, additionalResourceTypes []schema.GroupVersionResource) []unstructured.Unstructured {
+func fetchResources(ctx context.Context, client K8SProvider, additionalResourceTypes []schema.GroupVersionResource) ([]unstructured.Unstructured, error) {
 	var gvr schema.GroupVersionResource
+	var errs, err error
 	var allResources, resources []unstructured.Unstructured
 	gvr = schema.GroupVersionResource{Group: "", Version: "v1", Resource: "pods"}
-	resources = fetchResourcesOfKind(ctx, client, gvr)
+	resources, err = fetchResourcesOfKind(ctx, client, gvr)
+	errs = errors.Join(errs, err)
 	allResources = append(allResources, resources...)
 
 	gvr = schema.GroupVersionResource{Group: "apps", Version: "v1", Resource: "deployments"}
-	resources = fetchResourcesOfKind(ctx, client, gvr)
+	resources, err = fetchResourcesOfKind(ctx, client, gvr)
+	errs = errors.Join(errs, err)
 	allResources = append(allResources, resources...)
 
 	gvr = schema.GroupVersionResource{Group: "apps", Version: "v1", Resource: "replicasets"}
-	resources = fetchResourcesOfKind(ctx, client, gvr)
+	resources, err = fetchResourcesOfKind(ctx, client, gvr)
+	errs = errors.Join(errs, err)
 	allResources = append(allResources, resources...)
 
 	gvr = schema.GroupVersionResource{Group: "apps", Version: "v1", Resource: "statefulsets"}
-	resources = fetchResourcesOfKind(ctx, client, gvr)
+	resources, err = fetchResourcesOfKind(ctx, client, gvr)
+	errs = errors.Join(errs, err)
 	allResources = append(allResources, resources...)
 
 	gvr = schema.GroupVersionResource{Group: "", Version: "v1", Resource: "replicationcontrollers"}
-	resources = fetchResourcesOfKind(ctx, client, gvr)
+	resources, err = fetchResourcesOfKind(ctx, client, gvr)
+	errs = errors.Join(errs, err)
 	allResources = append(allResources, resources...)
 
 	gvr = schema.GroupVersionResource{Group: "apps", Version: "v1", Resource: "daemonsets"}
-	resources = fetchResourcesOfKind(ctx, client, gvr)
+	resources, err = fetchResourcesOfKind(ctx, client, gvr)
+	errs = errors.Join(errs, err)
 	allResources = append(allResources, resources...)
 
 	gvr = schema.GroupVersionResource{Group: "batch", Version: "v1", Resource: "jobs"}
-	resources = fetchResourcesOfKind(ctx, client, gvr)
+	resources, err = fetchResourcesOfKind(ctx, client, gvr)
+	errs = errors.Join(errs, err)
 	allResources = append(allResources, resources...)
 
 	gvr = schema.GroupVersionResource{Group: "batch", Version: "v1", Resource: "cronjobs"}
-	resources = fetchResourcesOfKind(ctx, client, gvr)
+	resources, err = fetchResourcesOfKind(ctx, client, gvr)
+	errs = errors.Join(errs, err)
 	allResources = append(allResources, resources...)
 
 	for _, s := range additionalResourceTypes {
 		gvr = schema.GroupVersionResource{Group: s.Group, Version: s.Version, Resource: s.Resource}
-		resources = fetchResourcesOfKind(ctx, client, gvr)
+		resources, err = fetchResourcesOfKind(ctx, client, gvr)
+		errs = errors.Join(errs, err)
 		allResources = append(allResources, resources...)
 	}
 
-	return allResources
+	return allResources, errs
 }

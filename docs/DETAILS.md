@@ -97,7 +97,7 @@ Every line written by this library has a `component` field with the value `k8s-r
 "level"=1 "msg"="violation" "component"="k8s-resource-validator" "severity"="info" "verbosity"=1 "kind"="Pod" "name"="uog-58bdd74d5c-2jg9n" "namespace"="default" "validator"="built-in:readiness" "details"="readiness violation: resource not found"
 ```
 
-The output format (key=value, JSON, etc.) is determined by the `logr` implementation you choose. The sample application accepts `--output text|json`.
+The output format (key=value, JSON, etc.) is determined by the `logr` implementation you choose. The CLI accepts `--output text|json` (see [CLI.md](CLI.md)).
 
 ### Verbosity levels
 | Level | Meaning |
@@ -107,7 +107,7 @@ The output format (key=value, JSON, etc.) is determined by the `logr` implementa
 | 2 | skipped checks that may hide violations (e.g. exempt resources); system messages about misconfiguration or missing configuration files |
 | 3 | checks that resulted in a valid state; system messages that things worked |
 
-In the sample application, set the verbosity with `logging.verbosity` in `config.yaml` or with the `--verbosity` argument (which takes precedence). The default is 2.
+In the CLI, set the verbosity with `logging.verbosity` in `config.yaml` or with the `--verbosity` argument (which takes precedence). The default is 2.
 
 By default, the configuration directory is located in `/config/`. You can change this by setting the `CONFIG_DIR` environment variable.
 
@@ -135,7 +135,7 @@ If you are running in-cluster, you should separately grant the pod running the K
 ## Running the Application
 This repo is a `go` library that is meant to be imported by other `go` applications.
 
-As a convenience, this repo includes a `cmd/sample.go` file that can be compiled and executed as a standalone application for development and evaluations purposes.
+As a convenience, this repo includes a CLI in `cmd/k8s-resource-validator`. See [CLI.md](CLI.md) for how to build and use it.
 
 ### Running in Kubernetes
 If you would like to run your resource validator from within a Kubernetes cluster, you must follow these steps:

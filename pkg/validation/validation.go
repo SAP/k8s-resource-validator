@@ -42,6 +42,7 @@ type Validation struct {
 	appFs                             afero.Fs
 	logger                            logr.Logger
 	PreValidated                      bool
+	fetchErr                          error
 }
 
 func NewValidation(ctx context.Context) (*Validation, error) {
@@ -100,7 +101,8 @@ func (v *Validation) preValidate() (bool, error) {
 			return false, err
 		}
 
-		v.Resources = fetchResources(v.ctx, *v.Client, additionalResourceTypes)
+		// a failure to list some resources doesn't stop validation of the rest, but Validate reports it
+		v.Resources, v.fetchErr = fetchResources(v.ctx, *v.Client, additionalResourceTypes)
 
 		if v.abortFunc == nil {
 			shouldAbort, abortMessage, err := v.shouldAbortValidation(v.ctx, *v.Client)
@@ -135,9 +137,10 @@ func (v *Validation) Validate(validators []common.Validator) ([]common.Violation
 		cumulativeErr = errors.Join(cumulativeErr, err)
 		return violations, cumulativeErr
 	}
+	cumulativeErr = v.fetchErr
 
 	if aborted {
-		return violations, nil
+		return violations, cumulativeErr
 	}
 
 	for _, validator := range validators {

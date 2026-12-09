@@ -1,9 +1,7 @@
 /*
-This file is provided as a sample.
+Command k8s-resource-validator is a CLI that runs the built-in validators against a cluster.
 
-# This project is intended to be used as a Go library
-
-See k8s-resource-validator-app
+This project is primarily a Go library; the CLI is a convenience built on top of it.
 */
 package main
 
@@ -33,7 +31,9 @@ import (
 )
 
 func main() {
-	output := flag.String("output", "text", "output format: text or json")
+	const outputUsage = "output format: text (key=value) or json (one JSON object per line; use 'jq -s .' to get an array)"
+	output := flag.String("output", "text", outputUsage)
+	flag.StringVar(output, "o", "text", "shorthand for --output")
 	verbosityFlag := flag.Int("verbosity", -1, "log verbosity (0-3); overrides logging.verbosity in config.yaml")
 	flag.Parse()
 
@@ -115,18 +115,40 @@ func main() {
 	// })
 
 	// perform the validation
-	violations, _ := validationInstance.Validate(validatorList)
-
-	// optionally, process (non-violation) errors
+	violations, validateErr := validationInstance.Validate(validatorList)
 
 	// aggregate violations
 	aggregatedViolations := getCustomViolations(violations)
 
 	// log the violations
-	err = validation.LogViolations(ctx, aggregatedViolations, 0, validation.WithFormat(validation.FormatStructured))
+	err = validation.LogViolations(ctx, aggregatedViolations, errorThresholdLevel, validation.WithFormat(validation.FormatStructured))
 	if err != nil {
 		fmt.Println(err)
 	}
+
+	os.Exit(exitCode(validateErr, err, aggregatedViolations))
+}
+
+const (
+	exitOK         = 0
+	exitViolations = 1
+	exitIncomplete = 2
+)
+
+// violations of this level or below are errors (see docs/decisions/exit-codes.md)
+const errorThresholdLevel = 0
+
+// exitCode returns exitIncomplete if the validation could not run completely, even if violations were found
+func exitCode(validateErr, logErr error, violations []common.Violation) int {
+	if validateErr != nil || logErr != nil {
+		return exitIncomplete
+	}
+	for _, violation := range violations {
+		if violation.Level <= errorThresholdLevel {
+			return exitViolations
+		}
+	}
+	return exitOK
 }
 
 // perform custom post-validation manipulation, before sending violations to logger
