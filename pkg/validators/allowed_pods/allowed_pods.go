@@ -217,10 +217,7 @@ func checkAllowlistWithPath(allResources []unstructured.Unstructured, allowlist 
 	path[key] = true
 	defer delete(path, key)
 
-	ownerReferences, err := common.GetOwnerReferences(allResources, item)
-	if err != nil {
-		return allowlistResult{}
-	}
+	ownerReferences := item.GetOwnerReferences()
 	if len(ownerReferences) == 0 {
 		return allowlistResult{
 			roots: []unstructured.Unstructured{item},
@@ -229,12 +226,11 @@ func checkAllowlistWithPath(allResources []unstructured.Unstructured, allowlist 
 	result := allowlistResult{}
 	seenRoots := make(map[[3]string]bool)
 	for _, reference := range ownerReferences {
+		if reference.Controller == nil || !*reference.Controller {
+			continue
+		}
 		resolution := resolveOwner(allResources, item.GetNamespace(), reference)
 		owner := resolution.owner
-
-		if matchesAllowlist(allowlist, owner) {
-			return allowlistResult{allowed: true}
-		}
 
 		if !resolution.resolved {
 			result.issues = append(result.issues,
@@ -246,6 +242,10 @@ func checkAllowlistWithPath(allResources []unstructured.Unstructured, allowlist 
 				),
 			)
 			continue
+		}
+
+		if matchesAllowlist(allowlist, owner) {
+			return allowlistResult{allowed: true}
 		}
 
 		found := checkAllowlistWithPath(allResources, allowlist, owner, path)
@@ -285,18 +285,10 @@ func resolveOwner(allResources []unstructured.Unstructured, namespace string, re
 	reason := "owner not found in collected resources"
 
 	if reference.UID == "" {
-		index := common.IndexFunc(allResources, func(resource unstructured.Unstructured) bool {
-			return resource.GetKind() == reference.Kind &&
-				resource.GetName() == reference.Name &&
-				resource.GetNamespace() == namespace
-		})
-		if index != -1 {
-			return ownerResolution{
-				owner:    allResources[index],
-				resolved: true,
-			}
+		return ownerResolution{
+			owner:  owner,
+			reason: "owner reference has no UID",
 		}
-		return ownerResolution{owner: owner, reason: reason}
 	}
 
 	matchesOwner := func(resource unstructured.Unstructured) bool {

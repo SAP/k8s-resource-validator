@@ -147,6 +147,78 @@ var _ = Describe("Readiness", func() {
 			Expect(violationsArray).To(HaveLen(1))
 		})
 
+		It("condition entry is a scalar (not a map) - treated as not ready, no panic", func() {
+			readinessValidator, err := NewReadinessValidator(ctx, configDirectory, false)
+			Expect(err).To(Succeed())
+
+			// scalar string instead of map[string]interface{}
+			unstructured.SetNestedField(readinessUnstructuredResource.Object, []interface{}{"scalar-string"}, "status", "conditions")
+
+			violationsArray, err := readinessValidator.Validate([]unstructured.Unstructured{readinessUnstructuredResource})
+			Expect(err).To(Succeed())
+			Expect(violationsArray).To(HaveLen(1))
+		})
+
+		It("condition entry is null - treated as not ready, no panic", func() {
+			readinessValidator, err := NewReadinessValidator(ctx, configDirectory, false)
+			Expect(err).To(Succeed())
+
+			unstructured.SetNestedField(readinessUnstructuredResource.Object, []interface{}{nil}, "status", "conditions")
+
+			violationsArray, err := readinessValidator.Validate([]unstructured.Unstructured{readinessUnstructuredResource})
+			Expect(err).To(Succeed())
+			Expect(violationsArray).To(HaveLen(1))
+		})
+
+		It("condition entry has missing type field - treated as not ready, no panic", func() {
+			readinessValidator, err := NewReadinessValidator(ctx, configDirectory, false)
+			Expect(err).To(Succeed())
+
+			condition := map[string]interface{}{
+				"status": "True",
+				// "type" field intentionally omitted
+			}
+			unstructured.SetNestedField(readinessUnstructuredResource.Object, []interface{}{condition}, "status", "conditions")
+
+			violationsArray, err := readinessValidator.Validate([]unstructured.Unstructured{readinessUnstructuredResource})
+			Expect(err).To(Succeed())
+			Expect(violationsArray).To(HaveLen(1))
+		})
+
+		It("condition entry has wrong-type fields (non-string type/status) - treated as not ready, no panic", func() {
+			readinessValidator, err := NewReadinessValidator(ctx, configDirectory, false)
+			Expect(err).To(Succeed())
+
+			// Bypass SetNestedField (which rejects non-string values) by writing directly into the object map.
+			condition := map[string]interface{}{
+				"type":   42,    // int instead of string
+				"status": false, // bool instead of string
+			}
+			status := map[string]interface{}{"conditions": []interface{}{condition}}
+			readinessUnstructuredResource.Object["status"] = status
+
+			violationsArray, err := readinessValidator.Validate([]unstructured.Unstructured{readinessUnstructuredResource})
+			Expect(err).To(Succeed())
+			Expect(violationsArray).To(HaveLen(1))
+		})
+
+		It("mixed valid and malformed condition entries - still finds Ready=True", func() {
+			readinessValidator, err := NewReadinessValidator(ctx, configDirectory, false)
+			Expect(err).To(Succeed())
+
+			// Bypass SetNestedField for entries with non-string values.
+			malformed := map[string]interface{}{"type": 99, "status": nil}
+			ready := map[string]interface{}{"type": "Ready", "status": "True"}
+			status := map[string]interface{}{
+				"conditions": []interface{}{"scalar", nil, malformed, ready},
+			}
+			readinessUnstructuredResource.Object["status"] = status
+
+			violationsArray, err := readinessValidator.Validate([]unstructured.Unstructured{readinessUnstructuredResource})
+			Expect(err).To(Succeed())
+			Expect(violationsArray).To(HaveLen(0))
+		})
+
 		It("resource in readiness list not found, but ignoring", func() {
 			readinessValidator, err := NewReadinessValidator(ctx, configDirectory, true)
 			Expect(err).To(Succeed())

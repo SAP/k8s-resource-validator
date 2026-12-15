@@ -140,15 +140,29 @@ func getReadinesslistItemResource(resources []unstructured.Unstructured, readine
 }
 
 func isResourceReady(resource *unstructured.Unstructured) (bool, error) {
-	conditions, conditionsFound, err := unstructured.NestedSlice(resource.Object, "status", "conditions")
+	conditions, conditionsFound, err := unstructured.NestedFieldNoCopy(resource.Object, "status", "conditions")
 	if err != nil {
 		return false, err
 	}
 	if conditionsFound {
-		idx := common.IndexFunc(conditions, func(condition interface{}) bool {
-			conditionAsMap := condition.(map[string]interface{})
-			return conditionAsMap["type"].(string) == "Ready" &&
-				conditionAsMap["status"].(string) == "True"
+		conditionSlice, ok := conditions.([]interface{})
+		if !ok {
+			return false, nil
+		}
+		idx := common.IndexFunc(conditionSlice, func(condition interface{}) bool {
+			conditionAsMap, ok := condition.(map[string]interface{})
+			if !ok {
+				return false
+			}
+			condType, ok := conditionAsMap["type"].(string)
+			if !ok {
+				return false
+			}
+			condStatus, ok := conditionAsMap["status"].(string)
+			if !ok {
+				return false
+			}
+			return condType == "Ready" && condStatus == "True"
 		})
 		if idx > -1 {
 			return true, nil
