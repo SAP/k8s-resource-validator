@@ -332,8 +332,15 @@ var _ = Describe("Allowed Pods", func() {
 			Expect(result.issues).To(BeEmpty())
 		})
 
-		It("accepts a pod when one of its owner paths is allowlisted", func() {
+		It("accepts a pod when one owner path cycles and another is allowlisted", func() {
 			firstOwner := makeTestResource("apps/v1", "Deployment", "first-owner", namespace)
+			firstOwner.SetOwnerReferences([]metav1.OwnerReference{
+				{
+					APIVersion: "apps/v1",
+					Kind:       "Deployment",
+					Name:       firstOwner.GetName(),
+				},
+			})
 
 			secondOwner := makeTestResource("apps/v1", "Deployment", "second-owner", namespace)
 
@@ -452,6 +459,56 @@ var _ = Describe("Allowed Pods", func() {
 					"issue=Job namespace/cleanup-123 references CronJob namespace/cleanup: " +
 					"owner not found in collected resources",
 			))
+		})
+
+		It("reports an ownership cycle and continues validating other pods", func() {
+			firstOwner := makeTestResource("apps/v1", "Deployment", "owner-a", namespace)
+			firstOwner.SetUID("owner-a-uid")
+
+			secondOwner := makeTestResource("apps/v1", "Deployment", "owner-b", namespace)
+			secondOwner.SetUID("owner-b-uid")
+
+			firstOwner.SetOwnerReferences([]metav1.OwnerReference{
+				{
+					APIVersion: "apps/v1",
+					Kind:       "Deployment",
+					Name:       secondOwner.GetName(),
+					UID:        secondOwner.GetUID(),
+				},
+			})
+			secondOwner.SetOwnerReferences([]metav1.OwnerReference{
+				{
+					APIVersion: "apps/v1",
+					Kind:       "Deployment",
+					Name:       firstOwner.GetName(),
+					UID:        firstOwner.GetUID(),
+				},
+			})
+
+			pod := makeTestResource("v1", "Pod", "cycle-pod", namespace)
+			pod.SetOwnerReferences([]metav1.OwnerReference{
+				{
+					APIVersion: "apps/v1",
+					Kind:       "Deployment",
+					Name:       firstOwner.GetName(),
+					UID:        firstOwner.GetUID(),
+				},
+			})
+			otherPod := makeTestResource("v1", "Pod", "other-pod", namespace)
+
+			validator, err := NewAllowedPodsValidator(ctx, configDirectory)
+			Expect(err).To(Succeed())
+
+			violations, err := validator.Validate([]unstructured.Unstructured{
+				pod, otherPod, firstOwner, secondOwner,
+			})
+			Expect(err).To(Succeed())
+			Expect(violations).To(HaveLen(2))
+			Expect(violations[0].Resource.GetName()).To(Equal("cycle-pod"))
+			Expect(violations[0].Message).To(ContainSubstring(
+				"issue=ownership cycle detected at Deployment " + namespace + "/owner-a",
+			))
+			Expect(violations[1].Resource.GetName()).To(Equal("other-pod"))
 		})
 
 		It("pod is NOT in allowlist, but is exempt", func() {

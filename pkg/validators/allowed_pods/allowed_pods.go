@@ -189,9 +189,33 @@ type allowlistResult struct {
 }
 
 func checkAllowlist(allResources []unstructured.Unstructured, allowlist []unstructured.Unstructured, item unstructured.Unstructured) allowlistResult {
+	return checkAllowlistWithPath(allResources, allowlist, item, make(map[[3]string]bool))
+}
+
+func checkAllowlistWithPath(allResources []unstructured.Unstructured, allowlist []unstructured.Unstructured, item unstructured.Unstructured, path map[[3]string]bool) allowlistResult {
 	if matchesAllowlist(allowlist, item) {
 		return allowlistResult{allowed: true}
 	}
+
+	key := [3]string{
+		item.GetKind(),
+		item.GetNamespace(),
+		item.GetName(),
+	}
+	if path[key] {
+		name := item.GetName()
+		if item.GetNamespace() != "" {
+			name = item.GetNamespace() + "/" + name
+		}
+		return allowlistResult{
+			issues: []string{
+				fmt.Sprintf("ownership cycle detected at %s %s", item.GetKind(), name),
+			},
+		}
+	}
+
+	path[key] = true
+	defer delete(path, key)
 
 	ownerReferences, err := common.GetOwnerReferences(allResources, item)
 	if err != nil {
@@ -224,7 +248,7 @@ func checkAllowlist(allResources []unstructured.Unstructured, allowlist []unstru
 			continue
 		}
 
-		found := checkAllowlist(allResources, allowlist, owner)
+		found := checkAllowlistWithPath(allResources, allowlist, owner, path)
 		if found.allowed {
 			return allowlistResult{allowed: true}
 		}
