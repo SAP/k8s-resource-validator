@@ -1,21 +1,22 @@
 /*
-This file is provided as a sample.
+Command k8s-resource-validator runs the built-in validators against a cluster.
 
-# This project is intended to be used as a Go library
-
-See k8s-resource-validator-app
+This project is primarily a Go library; the CLI is a convenience built on top of it.
 */
 package main
 
 import (
 	"context"
+	"flag"
 	"fmt"
+	"io"
 	stdlog "log"
 	"os"
 	"path/filepath"
 	"strings"
 
 	"github.com/go-logr/logr"
+	"github.com/go-logr/logr/funcr"
 	"github.com/go-logr/stdr"
 	"github.com/knadh/koanf/parsers/yaml"
 	"github.com/knadh/koanf/providers/file"
@@ -31,13 +32,33 @@ import (
 )
 
 func main() {
-	// initialize context with logger and file system
-	ctx := context.Background()
-	stdr.SetVerbosity(2)
-	logger := stdr.New(stdlog.New(os.Stderr, "", stdlog.LstdFlags))
-	ctx = logr.NewContext(ctx, logger)
+	const outputUsage = "output format: text (key=value) or json (one JSON object per line; use 'jq -s .' to get an array)"
+	output := flag.String("output", "text", outputUsage)
+	flag.StringVar(output, "o", "text", "shorthand for --output")
+	verbosityFlag := flag.Int("verbosity", -1, "log verbosity (0-3); overrides logging.verbosity in config.yaml")
+	flag.Parse()
 
 	appFs := afero.NewOsFs()
+	configDir := validation.ResolveConfigDirectory(appFs, "config.yaml")
+	k := koanf.New(".")
+	_ = k.Load(file.Provider(filepath.Join(configDir, "config.yaml")), yaml.Parser())
+
+	verbosity := common.VerbositySkipped
+	if k.Exists("logging.verbosity") {
+		verbosity = k.Int("logging.verbosity")
+	}
+	if *verbosityFlag >= 0 {
+		verbosity = *verbosityFlag
+	}
+
+	logger, err := newLogger(*output, verbosity, os.Stderr)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(2)
+	}
+
+	ctx := context.Background()
+	ctx = logr.NewContext(ctx, logger)
 	ctx = context.WithValue(ctx, common.FileSystemContextKey, appFs)
 
 	// create validation instance
@@ -45,11 +66,6 @@ func main() {
 	if err != nil {
 		panic(err)
 	}
-
-	// load configuration
-	k := koanf.New(".")
-
-	k.Load(file.Provider(filepath.Join(validation.ResolveConfigDirectory(appFs, "config.yaml"), "config.yaml")), yaml.Parser())
 
 	var freshnessThresholdInHours int32 = 24 * 28 // 4 weeks
 	if k.Int("freshness.thresholdInHours") != 0 {
@@ -84,17 +100,53 @@ func main() {
 	// })
 
 	// perform the validation
-	violations, _ := validationInstance.Validate(validatorList)
-
-	// optionally, process (non-violation) errors
+	violations, validateErr := validationInstance.Validate(validatorList)
 
 	// aggregate violations
 	aggregatedViolations := getCustomViolations(violations)
 
 	// log the violations
-	err = validation.LogViolations(ctx, aggregatedViolations, 0)
+	err = validation.LogViolations(ctx, aggregatedViolations, errorThresholdLevel,
+		validation.WithFormat(validation.FormatStructured))
 	if err != nil {
-		fmt.Println(err)
+		logger.Error(err, "failed to log violations")
+	}
+
+	os.Exit(exitCode(validateErr, err, aggregatedViolations))
+}
+
+const (
+	exitOK              = 0
+	exitViolations      = 1
+	exitIncomplete      = 2
+	errorThresholdLevel = common.VerbosityError
+)
+
+func exitCode(validateErr, logErr error, violations []common.Violation) int {
+	if validateErr != nil || logErr != nil {
+		return exitIncomplete
+	}
+	for _, violation := range violations {
+		if violation.Level <= errorThresholdLevel {
+			return exitViolations
+		}
+	}
+	return exitOK
+}
+
+func newLogger(output string, verbosity int, destination io.Writer) (logr.Logger, error) {
+	switch output {
+	case "text":
+		stdr.SetVerbosity(verbosity)
+		return stdr.New(stdlog.New(destination, "", stdlog.LstdFlags)), nil
+	case "json":
+		logger := stdlog.New(destination, "", 0)
+		return funcr.NewJSON(func(line string) { logger.Println(line) }, funcr.Options{
+			Verbosity:    verbosity,
+			LogTimestamp: true,
+		}), nil
+	default:
+		return logr.Logger{}, fmt.Errorf("unsupported --output %q: use text or json", output)
 	}
 }
 

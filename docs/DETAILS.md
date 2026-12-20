@@ -52,6 +52,10 @@ The [freshness validator](../pkg/validators/freshness/) issues violations if the
 ```yaml
 freshness:
   thresholdInHours: 672
+
+# sample CLI logging verbosity (0 is most severe)
+logging:
+  verbosity: 1
 ```
 
 ### Privileged Pods
@@ -220,12 +224,12 @@ The packages intended for consumers are:
 
 The `ctx` passed to the constructors must contain a `logr.Logger` (see [Logging](#logging)) and an `afero.Fs` under `common.FileSystemContextKey`.
 
-[`cmd/sample.go`](../cmd/sample.go) is a complete example of this usage.
+The [sample CLI](../cmd/k8s-resource-validator/) demonstrates this usage.
 
 ## Running the Application
 This repo is a `go` library that is meant to be imported by other `go` applications.
 
-As a convenience, this repo includes a `cmd/sample.go` file that can be compiled and executed as a standalone application for development and evaluations purposes.
+As a convenience, this repo includes a sample CLI that can be compiled and executed as a standalone application for development and evaluation purposes.
 
 ### Running in Kubernetes
 If you would like to run your resource validator from within a Kubernetes cluster, you must follow these steps:
@@ -256,6 +260,11 @@ However, if you wish to run the Kubernetes Resource Validator from a CI environm
   ```sh
   CONFIG_DIR=/home/config ./bin/k8s-resource-validator
   ```
+
+The sample CLI supports `--output text|json` (or `-o text|json`) to select its log format. Text is the default; JSON output is one object per line and is written to standard error. The `--verbosity` option overrides `logging.verbosity` from `config.yaml`:
+```sh
+./bin/k8s-resource-validator --output json --verbosity 1
+```
 
 ## Building this Project
 ```sh

@@ -2,6 +2,7 @@ package validation
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -102,39 +103,42 @@ var builtInResourceTypes = []struct {
 /*
 fetchResourcesOfKind lists the resources of a type. It also returns the kind of that type, or an empty string if the list failed.
 */
-func fetchResourcesOfKind(ctx context.Context, client K8SProvider, gvr schema.GroupVersionResource) ([]unstructured.Unstructured, string) {
+func fetchResourcesOfKind(ctx context.Context, client K8SProvider, gvr schema.GroupVersionResource) ([]unstructured.Unstructured, string, error) {
 	logger, _ := logr.FromContext(ctx)
 	resources, err := client.Dynamic.Resource(gvr).List(ctx, metav1.ListOptions{})
 	if err != nil {
-		logger.Error(err, "failed to list resource", gvr.Resource)
-		return nil, ""
+		common.LogSystemError(logger, err, "failed to list resource", "resource", gvr.Resource)
+		return nil, "", fmt.Errorf("failed to list %s: %w", gvr.Resource, err)
 	}
-	logger.V(2).Info(fmt.Sprintf("there are %d %s in the cluster", len(resources.Items), gvr.Resource))
-	return resources.Items, strings.TrimSuffix(resources.GetObjectKind().GroupVersionKind().Kind, "List")
+	common.LogSystem(logger, common.VerbosityValid, fmt.Sprintf("there are %d %s in the cluster", len(resources.Items), gvr.Resource))
+	return resources.Items, strings.TrimSuffix(resources.GetObjectKind().GroupVersionKind().Kind, "List"), nil
 }
 
 /*
 fetchResources lists the built-in resource types and the additional resource types.
-It also returns the set of resource kinds that were fetched.
+It also returns the set of resource kinds that were fetched, and the errors of the lists that failed.
 */
-func fetchResources(ctx context.Context, client K8SProvider, additionalResourceTypes []schema.GroupVersionResource) ([]unstructured.Unstructured, map[string]bool) {
+func fetchResources(ctx context.Context, client K8SProvider, additionalResourceTypes []schema.GroupVersionResource) ([]unstructured.Unstructured, map[string]bool, error) {
 	var allResources []unstructured.Unstructured
 	fetchedKinds := map[string]bool{}
+	var cumulativeErr error
 
 	for _, builtIn := range builtInResourceTypes {
-		resources, _ := fetchResourcesOfKind(ctx, client, builtIn.gvr)
+		resources, _, err := fetchResourcesOfKind(ctx, client, builtIn.gvr)
+		cumulativeErr = errors.Join(cumulativeErr, err)
 		allResources = append(allResources, resources...)
 		fetchedKinds[builtIn.kind] = true
 	}
 
 	for _, s := range additionalResourceTypes {
 		gvr := schema.GroupVersionResource{Group: s.Group, Version: s.Version, Resource: s.Resource}
-		resources, kind := fetchResourcesOfKind(ctx, client, gvr)
+		resources, kind, err := fetchResourcesOfKind(ctx, client, gvr)
+		cumulativeErr = errors.Join(cumulativeErr, err)
 		allResources = append(allResources, resources...)
 		if kind != "" {
 			fetchedKinds[kind] = true
 		}
 	}
 
-	return allResources, fetchedKinds
+	return allResources, fetchedKinds, cumulativeErr
 }

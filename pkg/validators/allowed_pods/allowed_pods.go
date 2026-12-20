@@ -2,7 +2,6 @@ package allowed_pods
 
 import (
 	"context"
-	"fmt"
 	"path/filepath"
 
 	"github.com/SAP/k8s-resource-validator/pkg/common"
@@ -65,12 +64,14 @@ func (v *AllowedPodsValidator) Validate(resources []unstructured.Unstructured) (
 	for _, pod := range pods {
 		namespace, name := pod.GetNamespace(), pod.GetName()
 		if common.IsExempt(pod) {
-			v.logger.V(2).Info(fmt.Sprintf("is exempt: %s/%s", namespace, name))
+			common.LogSystem(v.logger, common.VerbositySkipped, "is exempt",
+				common.ResourceFields(pod.GetKind(), name, namespace)...)
 			continue
 		}
 
 		if isInAllowlist(resources, allowlist, pod) {
-			v.logger.V(2).Info(fmt.Sprintf("found in allowlist: %s/%s", namespace, name))
+			common.LogSystem(v.logger, common.VerbosityValid, "found in allowlist",
+				common.ResourceFields(pod.GetKind(), name, namespace)...)
 			v.allowedPods = append(v.allowedPods, pod)
 			continue
 		}
@@ -86,12 +87,12 @@ func (v *AllowedPodsValidator) readAllowlist(dir string) ([]AllowlistItem, error
 
 	content, err := afero.ReadFile(v.appFs, allowlistFileFullPath)
 	if err != nil {
-		v.logger.Error(err, "couldn't read allowlist file", allowlistFileFullPath)
+		common.LogSystemError(v.logger, err, "couldn't read allowlist file", "path", allowlistFileFullPath)
 		return nil, err
 	} else {
 		err := yaml.Unmarshal(content, &allowlist)
 		if err != nil {
-			v.logger.Error(err, "couldn't parse allowlist file")
+			common.LogSystemError(v.logger, err, "couldn't parse allowlist file", "path", allowlistFileFullPath)
 			return nil, err
 		}
 	}
