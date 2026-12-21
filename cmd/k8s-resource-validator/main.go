@@ -36,7 +36,7 @@ func main() {
 	output := flag.String("output", "text", outputUsage)
 	flag.StringVar(output, "o", "text", "shorthand for --output")
 	reportPath := flag.String("report", "", "write an HTML report to PATH")
-	flag.StringVar(reportPath, "r", "", "shorthand for --report")
+flag.StringVar(reportPath, "r", "", "shorthand for --report")
 	verbosityFlag := flag.Int("verbosity", -1, "log verbosity (0-3); overrides logging.verbosity in config.yaml")
 	flag.Parse()
 
