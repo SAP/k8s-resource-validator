@@ -35,6 +35,8 @@ func main() {
 	const outputUsage = "output format: text (key=value) or json (one JSON object per line; use 'jq -s .' to get an array)"
 	output := flag.String("output", "text", outputUsage)
 	flag.StringVar(output, "o", "text", "shorthand for --output")
+	savePath := flag.String("save", "", "write an HTML report to PATH")
+	flag.StringVar(savePath, "s", "", "shorthand for --save")
 	verbosityFlag := flag.Int("verbosity", -1, "log verbosity (0-3); overrides logging.verbosity in config.yaml")
 	flag.Parse()
 
@@ -102,6 +104,13 @@ func main() {
 	// perform the validation
 	violations, validateErr := validationInstance.Validate(validatorList)
 
+	clusterInfo := validation.ClusterInfo{Context: "unavailable", APIServerHost: "unavailable"}
+	if validationInstance.Client != nil {
+		clusterInfo = validationInstance.Client.ClusterInfo
+		logger.Info("target cluster", "component", common.ComponentName,
+			"context", clusterInfo.Context, "apiServerHost", clusterInfo.APIServerHost)
+	}
+
 	// aggregate violations
 	aggregatedViolations := getCustomViolations(violations)
 
@@ -110,6 +119,16 @@ func main() {
 		validation.WithFormat(validation.FormatStructured))
 	if err != nil {
 		logger.Error(err, "failed to log violations")
+	}
+
+	if *savePath != "" {
+		reportErr := writeHTMLReport(*savePath, aggregatedViolations, validateErr, clusterInfo)
+		if reportErr != nil {
+			logger.Error(reportErr, "failed to save HTML report")
+			if err == nil {
+				err = reportErr
+			}
+		}
 	}
 
 	os.Exit(exitCode(validateErr, err, aggregatedViolations))
@@ -163,17 +182,21 @@ func getCustomViolations(originalViolations []common.Violation) []common.Violati
 		} else if len(violationsPerResource) > 1 {
 			// elevate the violation level, if a specific resource caused more than one violation
 			aggregatedViolation := common.Violation{}
-			var sb strings.Builder
+			var validators, details strings.Builder
 			for i, aViolation := range violationsPerResource {
 				if i > 0 {
-					sb.WriteString("+")
+					validators.WriteString("+")
+					details.WriteByte('\n')
 				}
-				sb.WriteString(aViolation.ValidatorName)
+				validators.WriteString(aViolation.ValidatorName)
+				details.WriteString(aViolation.ValidatorName)
+				details.WriteString(": ")
+				details.WriteString(aViolation.Message)
 			}
 			aggregatedViolation.Resource = violationsPerResource[0].Resource
 			aggregatedViolation.Level = 0 // set to highest severity
-			aggregatedViolation.ValidatorName = sb.String()
-			aggregatedViolation.Message = "aggregated violation"
+			aggregatedViolation.ValidatorName = validators.String()
+			aggregatedViolation.Message = details.String()
 			customViolations = append(customViolations, aggregatedViolation)
 		}
 	}

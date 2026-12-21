@@ -4,10 +4,13 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"os"
 	"strings"
 	"testing"
 
 	"github.com/SAP/k8s-resource-validator/pkg/common"
+	"github.com/SAP/k8s-resource-validator/pkg/validation"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 )
 
 func TestNewLoggerOutputFormats(t *testing.T) {
@@ -79,5 +82,116 @@ func TestExitCode(t *testing.T) {
 				t.Errorf("exitCode() = %d, want %d", got, tt.want)
 			}
 		})
+	}
+}
+
+func TestGetCustomViolationsPreservesAggregatedDetails(t *testing.T) {
+	firstResource := &unstructured.Unstructured{Object: map[string]interface{}{"kind": "Pod", "metadata": map[string]interface{}{"name": "proxy", "namespace": "system"}}}
+	secondResource := firstResource.DeepCopy()
+	violations := []common.Violation{
+		{Message: "not in allowlist", Resource: firstResource, Level: common.VerbosityWarning, ValidatorName: "built-in:allowed-pods"},
+		{Message: "not ready", Resource: secondResource, Level: common.VerbosityWarning, ValidatorName: "built-in:readiness"},
+	}
+
+	got := getCustomViolations(violations)
+	if len(got) != 1 {
+		t.Fatalf("getCustomViolations() returned %d violations, want 1", len(got))
+	}
+	if got[0].ValidatorName != "built-in:allowed-pods+built-in:readiness" {
+		t.Errorf("aggregated validator = %q", got[0].ValidatorName)
+	}
+	if got[0].Message != "built-in:allowed-pods: not in allowlist\nbuilt-in:readiness: not ready" {
+		t.Errorf("aggregated details = %q", got[0].Message)
+	}
+	if got[0].Level != common.VerbosityError {
+		t.Errorf("aggregated level = %d, want error level", got[0].Level)
+	}
+}
+
+func TestWriteHTMLReport(t *testing.T) {
+	path := t.TempDir() + "/report.html"
+	violations := []common.Violation{{
+		Message:       "built-in:allowed-pods: not in allowlist\nbuilt-in:readiness: not ready",
+		Resource:      &unstructured.Unstructured{Object: map[string]interface{}{"kind": "Pod", "metadata": map[string]interface{}{"name": "proxy", "namespace": "system"}}},
+		Level:         common.VerbosityWarning,
+		ValidatorName: "built-in:allowed-pods+built-in:readiness",
+	}, {
+		Message:       "<script>alert('unsafe')</script>",
+		Resource:      &unstructured.Unstructured{Object: map[string]interface{}{"kind": "Pod", "metadata": map[string]interface{}{"name": "proxy-2", "namespace": "system"}}},
+		Level:         common.VerbosityError,
+		ValidatorName: "built-in:freshness",
+	}}
+
+	clusterInfo := validation.ClusterInfo{Context: "staging", APIServerHost: "api.example.test:6443"}
+	if err := writeHTMLReport(path, violations, nil, clusterInfo); err != nil {
+		t.Fatalf("writeHTMLReport() error = %v", err)
+	}
+	output, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("ReadFile() error = %v", err)
+	}
+	report := string(output)
+	headerLabels := []string{
+		`<button type="button" class="sort-button">Severity</button>`,
+		`<button type="button" class="sort-button">Namespace</button>`,
+		`<button type="button" class="sort-button">Kind</button>`,
+		`<button type="button" class="sort-button">Name</button>`,
+		`<button type="button" class="sort-button">Details</button>`,
+	}
+	for _, want := range []string{
+		"Status: <span",
+		"Target cluster context <code>staging</code><br>Target API server <code>api.example.test:6443</code>",
+		".cluster-info code { background: #f6f8fa;",
+		"color: #0550ae;",
+		"Violations found",
+		"2 total violations: 1 error, 1 info-level violation.",
+		"<li>[built-in:allowed-pods] not in allowlist</li><li>[built-in:readiness] not ready</li>",
+		"<li>[built-in:freshness] &lt;script&gt;alert(&#39;unsafe&#39;)&lt;/script&gt;</li>",
+		"&lt;script&gt;alert(&#39;unsafe&#39;)&lt;/script&gt;",
+		"sortRows(0, 1)",
+		`grid-template-columns: max-content 1em`,
+		`white-space: nowrap`,
+		`.sort-button::after { content: "↕";`,
+		`th[aria-sort="ascending"] .sort-button::after { content: "↑";`,
+	} {
+		if !strings.Contains(report, want) {
+			t.Errorf("HTML report does not contain %q", want)
+		}
+	}
+	if strings.Contains(report, `>Validator</button>`) {
+		t.Error("HTML report should not have a separate Validator column")
+	}
+	lastHeaderIndex := -1
+	for _, label := range headerLabels {
+		index := strings.Index(report, label)
+		if index <= lastHeaderIndex {
+			t.Errorf("HTML report columns are not in the expected order at %q", label)
+			break
+		}
+		lastHeaderIndex = index
+	}
+	if strings.Contains(report, "Failed") {
+		t.Error(`HTML report should use "Violations found" instead of "Failed"`)
+	}
+	if strings.Contains(report, "<script>alert") {
+		t.Error("HTML report contains unescaped violation details")
+	}
+	if errorIndex, infoIndex := strings.Index(report, "<td>error</td>"), strings.Index(report, "<td>info</td>"); errorIndex < 0 || infoIndex < 0 || errorIndex > infoIndex {
+		t.Error("HTML report should sort error-severity violations before info-severity violations")
+	}
+
+	placeholderPath := t.TempDir() + "/placeholder.html"
+	if err := writeHTMLReport(placeholderPath, []common.Violation{{ValidatorName: "validator-x", Message: "aggregated violation"}}, nil, validation.ClusterInfo{}); err != nil {
+		t.Fatalf("writeHTMLReport() with placeholder error = %v", err)
+	}
+	placeholderOutput, err := os.ReadFile(placeholderPath)
+	if err != nil {
+		t.Fatalf("ReadFile() placeholder report error = %v", err)
+	}
+	if strings.Contains(string(placeholderOutput), "aggregated violation") {
+		t.Error("HTML report should omit the aggregated violation placeholder")
+	}
+	if !strings.Contains(string(placeholderOutput), "Target cluster context <code>unavailable</code><br>Target API server <code>unavailable</code>") {
+		t.Error("HTML report should show unavailable cluster details when none are provided")
 	}
 }

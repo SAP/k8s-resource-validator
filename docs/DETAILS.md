@@ -53,7 +53,7 @@ The [freshness validator](../pkg/validators/freshness/) issues violations if the
 freshness:
   thresholdInHours: 672
 
-# sample CLI logging verbosity (0 is most severe)
+# CLI logging verbosity (0 is most severe)
 logging:
   verbosity: 1
 ```
@@ -261,10 +261,12 @@ However, if you wish to run the Kubernetes Resource Validator from a CI environm
   CONFIG_DIR=/home/config ./bin/k8s-resource-validator
   ```
 
-The sample CLI supports `--output text|json` (or `-o text|json`) to select its log format. Text is the default; JSON output is one object per line and is written to standard error. The `--verbosity` option overrides `logging.verbosity` from `config.yaml`:
+The CLI supports `--output text|json` (or `-o text|json`) to select its log format. Text is the default; JSON output is one object per line and is written to standard error. The `--verbosity` option overrides `logging.verbosity` from `config.yaml`:
 ```sh
 ./bin/k8s-resource-validator --output json --verbosity 1
 ```
+
+See [CLI.md](CLI.md) for all flags, the output format, verbosity levels, and exit codes.
 
 ## Building this Project
 ```sh

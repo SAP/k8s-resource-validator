@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -30,8 +32,14 @@ func init() {
 }
 
 type K8SProvider struct {
-	Dynamic   dynamic.Interface
-	ClientSet kubernetes.Interface
+	Dynamic     dynamic.Interface
+	ClientSet   kubernetes.Interface
+	ClusterInfo ClusterInfo
+}
+
+type ClusterInfo struct {
+	Context       string
+	APIServerHost string
 }
 
 func getClient() (*K8SProvider, error) {
@@ -42,10 +50,12 @@ func getClient() (*K8SProvider, error) {
 		alreadyTriedToConnect = true
 
 		configIsResolved := false
+		contextName := ""
 		// create the in-cluster config
 		config, err := rest.InClusterConfig()
 		if err == nil {
 			configIsResolved = true
+			contextName = "in-cluster"
 		}
 
 		// ...if that fails, create an out-of-cluster config based on KUBECONFIG env var
@@ -54,6 +64,7 @@ func getClient() (*K8SProvider, error) {
 				config, err = clientcmd.BuildConfigFromFlags("", kubeconfig)
 				if err == nil {
 					configIsResolved = true
+					contextName = kubeContextName(kubeconfig)
 				}
 			}
 		}
@@ -70,6 +81,7 @@ func getClient() (*K8SProvider, error) {
 			if err != nil {
 				return nil, err
 			}
+			contextName = kubeContextName(kubeconfig)
 		}
 
 		provider.Dynamic, err = dynamic.NewForConfig(config)
@@ -81,9 +93,43 @@ func getClient() (*K8SProvider, error) {
 		if err != nil {
 			return nil, err
 		}
+		provider.ClusterInfo = ClusterInfo{
+			Context:       contextName,
+			APIServerHost: sanitizeAPIServerHost(config.Host),
+		}
 
 	}
 	return &provider, nil
+}
+
+func kubeContextName(path string) string {
+	rules := clientcmd.NewDefaultClientConfigLoadingRules()
+	if path != "" {
+		rules.ExplicitPath = path
+	}
+	config, err := rules.Load()
+	if err != nil || config.CurrentContext == "" {
+		return "unknown"
+	}
+	return config.CurrentContext
+}
+
+func sanitizeAPIServerHost(serverURL string) string {
+	parsed, err := url.Parse(serverURL)
+	if err != nil {
+		return "unavailable"
+	}
+	host := parsed.Hostname()
+	if host == "" {
+		return "unavailable"
+	}
+	if port := parsed.Port(); port != "" {
+		return net.JoinHostPort(host, port)
+	}
+	if strings.Contains(host, ":") {
+		return "[" + host + "]"
+	}
+	return host
 }
 
 var builtInResourceTypes = []struct {
