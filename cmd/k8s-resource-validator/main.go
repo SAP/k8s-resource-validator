@@ -35,8 +35,8 @@ func main() {
 	const outputUsage = "output format: text (key=value) or json (one JSON object per line; use 'jq -s .' to get an array)"
 	output := flag.String("output", "text", outputUsage)
 	flag.StringVar(output, "o", "text", "shorthand for --output")
-	savePath := flag.String("save", "", "write an HTML report to PATH")
-	flag.StringVar(savePath, "s", "", "shorthand for --save")
+	reportPath := flag.String("report", "", "write an HTML report to PATH")
+	flag.StringVar(reportPath, "r", "", "shorthand for --report")
 	verbosityFlag := flag.Int("verbosity", -1, "log verbosity (0-3); overrides logging.verbosity in config.yaml")
 	flag.Parse()
 
@@ -121,10 +121,10 @@ func main() {
 		logger.Error(err, "failed to log violations")
 	}
 
-	if *savePath != "" {
-		reportErr := writeHTMLReport(*savePath, aggregatedViolations, validateErr, clusterInfo)
+	if *reportPath != "" {
+		reportErr := writeHTMLReport(*reportPath, aggregatedViolations, validateErr, clusterInfo)
 		if reportErr != nil {
-			logger.Error(reportErr, "failed to save HTML report")
+			logger.Error(reportErr, "failed to write HTML report")
 			if err == nil {
 				err = reportErr
 			}

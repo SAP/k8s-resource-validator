@@ -21,13 +21,13 @@ CONFIG_DIR=/home/config ./bin/k8s-resource-validator
 | Flag | Default | Meaning |
 | --- | --- | --- |
 | `--output text\|json`, `-o` | `text` | Log format; see [Output format](#output-format). |
-| `--save PATH`, `-s PATH` | | Write an HTML report to `PATH`. |
+| `--report PATH`, `-r PATH` | | Write an HTML report to `PATH`. |
 | `--verbosity 0-3` | 2 | Log verbosity; overrides `logging.verbosity` in `config.yaml`. See [Verbosity levels](#verbosity-levels). |
 | `--help`, `-h` | | Print the usage and exit with 0. |
 
 ## Output format
 
-Log output, including violations, is written to stderr. `--save PATH` additionally writes an HTML report to the specified file, without changing the log output.
+Log output, including violations, is written to stderr. `--report PATH` additionally writes an HTML report to the specified file, without changing the log output.
 
 * `text` is key=value output.
 * `json` is [JSON Lines](https://jsonlines.org/): one JSON object per line, not a JSON array. Every line that was printed is valid even if the process is interrupted, and the output can be streamed.
@@ -41,12 +41,14 @@ k8s-resource-validator -o json 2>&1 | jq 'select(.msg=="violation")'
 
 See [output-formatting.md](decisions/output-formatting.md) for the fields.
 
-To save a browsable report of the validation results:
+To write a browsable report of the validation results:
 
 ```sh
-k8s-resource-validator --save report.html
-k8s-resource-validator -o json -s report.html
+k8s-resource-validator --report report.html
+k8s-resource-validator -o json -r report.html
 ```
+
+![HTML report](report.png)
 
 The HTML report is rendered from the collected structured violations. It is independent of the selected log format and includes the validation status and violations in a sortable table, initially ordered by severity. Each Details entry shows the validator in brackets followed by its message. Sortable column headers show arrows indicating the current sort direction.
 

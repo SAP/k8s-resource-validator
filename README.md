@@ -11,6 +11,10 @@ The validation logic is written in [Go](https://go.dev/doc/install) and can run 
 
 **Note:** If a malicious actor gains write access to your cluster's API, they could change the Kubernetes Resource Validator's settings, or even prevent the validator from running. [Keep your cluster secure](https://kubernetes.io/docs/tasks/administer-cluster/securing-a-cluster/)!
 
+Use `--report report.html` to get a sortable HTML report of the violations (see [CLI reference](docs/CLI.md)):
+
+![HTML report](docs/report.png)
+
 ## Requirements
 For detailed information about requirements, setup and usage see [here](docs/DETAILS.md).
 
