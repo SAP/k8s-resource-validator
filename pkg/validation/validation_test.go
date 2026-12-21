@@ -3,6 +3,7 @@ package validation
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -22,6 +23,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	testclient "k8s.io/client-go/dynamic/fake"
 	k8sfake "k8s.io/client-go/kubernetes/fake"
+	k8stesting "k8s.io/client-go/testing"
 )
 
 var (
@@ -81,6 +83,26 @@ var _ = Describe("k8s-resource-validator tests", func() {
 		Expect(err).To(Succeed())
 
 		Expect(len(violations)).To(Equal(0))
+	})
+
+	It("reports resource list failures while continuing validation", func() {
+		dynamicClient := testclient.NewSimpleDynamicClient(scheme)
+		dynamicClient.PrependReactor("list", "pods", func(k8stesting.Action) (bool, runtime.Object, error) {
+			return true, nil, errors.New("permission denied")
+		})
+		client := &K8SProvider{
+			Dynamic:   dynamicClient,
+			ClientSet: k8sfake.NewSimpleClientset(),
+		}
+
+		validationInstance, err := NewValidation(ctx)
+		Expect(err).To(Succeed())
+		validationInstance.SetClient(client)
+
+		violations, err := validationInstance.Validate(nil)
+		Expect(err).To(HaveOccurred())
+		Expect(err.Error()).To(ContainSubstring("failed to list pods"))
+		Expect(violations).To(BeEmpty())
 	})
 
 	It("validate with fake validator", func() {
@@ -149,6 +171,38 @@ var _ = Describe("k8s-resource-validator tests", func() {
 		Expect(out).To(ContainSubstring(message))
 		Expect(out).To(ContainSubstring(validatorName))
 		Expect(out).To(ContainSubstring(resourceName))
+	})
+
+	It("writes violations to log in structured format", func() {
+		resource := &unstructured.Unstructured{}
+		resource.SetAPIVersion("v1")
+		resource.SetKind(common.KIND_POD)
+		resource.SetName("res-name")
+		resource.SetNamespace("res-namespace")
+		errorViolation := common.Violation{Message: "details-text", ValidatorName: "val-name", Resource: resource, Level: 0}
+		infoViolation := common.Violation{Message: "details-text", ValidatorName: "val-name", Resource: resource, Level: 1}
+
+		logLengthBefore := len(logBuffer.String())
+		err := LogViolations(ctx, []common.Violation{errorViolation, infoViolation}, 0, WithFormat(FormatStructured))
+		Expect(err).To(Succeed())
+
+		out := logBuffer.String()[logLengthBefore:]
+		Expect(out).NotTo(ContainSubstring("deprecated"))
+		Expect(out).To(ContainSubstring("severity error"))
+		Expect(out).To(ContainSubstring("severity info"))
+		Expect(out).To(ContainSubstring("verbosity 1"))
+		Expect(out).To(ContainSubstring("component k8s-resource-validator"))
+		Expect(out).To(ContainSubstring("kind Pod"))
+		Expect(out).To(ContainSubstring("name res-name"))
+		Expect(out).To(ContainSubstring("namespace res-namespace"))
+		Expect(out).To(ContainSubstring("validator val-name"))
+		Expect(out).To(ContainSubstring("details details-text"))
+	})
+
+	It("warns about the deprecated legacy format", func() {
+		logLengthBefore := len(logBuffer.String())
+		Expect(LogViolations(ctx, nil, 0)).To(Succeed())
+		Expect(logBuffer.String()[logLengthBefore:]).To(ContainSubstring("deprecated"))
 	})
 
 	It("write to log with no violations", func() {
@@ -312,5 +366,17 @@ var _ = Describe("k8s-resource-validator tests", func() {
 		Expect(validation.AbortValidationConfigMapField).To(Equal(c))
 		Expect(common.ExemptPodLabelName).To(Equal(d))
 		Expect(common.ExemptPodLabelValue).To(Equal(e))
+	})
+
+	It("resolves config directory: CONFIG_DIR, then /config/, then pwd", func() {
+		_ = appFs.MkdirAll(defaultConfigDirectory, 0755)
+
+		Expect(ResolveConfigDirectory(appFs, "readinesslist.yaml")).To(Equal("."))
+
+		_ = afero.WriteFile(appFs, filepath.Join(defaultConfigDirectory, "readinesslist.yaml"), []byte("[]"), 0644)
+		Expect(ResolveConfigDirectory(appFs, "readinesslist.yaml")).To(Equal(defaultConfigDirectory))
+
+		os.Setenv("CONFIG_DIR", "/custom/")
+		Expect(ResolveConfigDirectory(appFs, "readinesslist.yaml")).To(Equal("/custom/"))
 	})
 })
