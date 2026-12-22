@@ -224,3 +224,16 @@ var _ = Describe("Privileged Pods", func() {
 		})
 	})
 })
+
+func TestConvertResourceToObjIgnoresUnknownFields(t *testing.T) {
+	resource := unstructured.Unstructured{Object: map[string]interface{}{
+		"apiVersion": "v1",
+		"kind":       "Pod",
+		"spec":       map[string]interface{}{"containers": []interface{}{}},
+		"status":     map[string]interface{}{"hostIPs": []interface{}{}, "observedGeneration": int64(1)},
+	}}
+	var pod corev1.Pod
+	if err := ConvertResourceToObj(resource, &pod); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+}

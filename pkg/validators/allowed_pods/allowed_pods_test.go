@@ -157,12 +157,12 @@ var _ = Describe("Allowed Pods", func() {
 			Expect(violationsArray).To(HaveLen(1))
 		})
 
-		It("pod with ownerReference lacking controller=true is NOT allowed via owner", func() {
+		It("pod with ownerReference lacking controller=true is allowed via owner", func() {
 			allowedPodsValidator, err := NewAllowedPodsValidator(ctx, configDirectory)
 			Expect(err).To(Succeed())
 
 			ownerUID := types.UID("rs1-uid-5678")
-			// Controller field is nil (not set) — should not confer trust.
+			// The controller flag is self-asserted, so it is not required.
 			owner1 := metav1.OwnerReference{
 				Kind: common.KIND_REPLICA_SET,
 				Name: replicaSetName,
@@ -180,7 +180,95 @@ var _ = Describe("Allowed Pods", func() {
 			allowedPodUnstructuredResource.SetOwnerReferences([]metav1.OwnerReference{owner1})
 			violationsArray, err := allowedPodsValidator.Validate([]unstructured.Unstructured{allowedPodUnstructuredResource, ownerResource})
 			Expect(err).To(Succeed())
-			Expect(violationsArray).To(HaveLen(1))
+			Expect(violationsArray).To(HaveLen(0))
+		})
+
+		It("violation reports roots, images and service account", func() {
+			allowedPodsValidator, err := NewAllowedPodsValidator(ctx, configDirectory)
+			Expect(err).To(Succeed())
+
+			rs := unstructured.Unstructured{}
+			rs.SetKind(common.KIND_REPLICA_SET)
+			rs.SetName("other-rs")
+			rs.SetNamespace(namespace)
+			rs.SetUID("rs-uid")
+
+			pod := unstructured.Unstructured{}
+			pod.SetKind(common.KIND_POD)
+			pod.SetName("not-allowed")
+			pod.SetNamespace(namespace)
+			pod.SetOwnerReferences([]metav1.OwnerReference{{Kind: common.KIND_REPLICA_SET, Name: "other-rs", UID: "rs-uid"}})
+			Expect(unstructured.SetNestedField(pod.Object, "my-sa", "spec", "serviceAccountName")).To(Succeed())
+			Expect(unstructured.SetNestedSlice(pod.Object, []interface{}{map[string]interface{}{"image": "img:1"}}, "spec", "containers")).To(Succeed())
+
+			violations, err := allowedPodsValidator.Validate([]unstructured.Unstructured{pod, rs})
+			Expect(err).To(Succeed())
+			Expect(violations).To(HaveLen(1))
+			Expect(violations[0].Details).To(ContainElements(
+				common.Detail{Key: common.DetailRoots, Values: []string{"ReplicaSet " + namespace + "/other-rs"}, Validator: ValidatorName},
+				common.Detail{Key: common.DetailImages, Values: []string{"img:1"}},
+				common.Detail{Key: common.DetailServiceAccount, Values: []string{"my-sa"}, Inline: true},
+			))
+		})
+
+		It("reports an issue for a UID mismatch and terminates on ownership cycles", func() {
+			allowedPodsValidator, err := NewAllowedPodsValidator(ctx, configDirectory)
+			Expect(err).To(Succeed())
+
+			a := unstructured.Unstructured{}
+			a.SetKind("Foo")
+			a.SetName("a")
+			a.SetNamespace(namespace)
+			a.SetUID("a-uid")
+			a.SetOwnerReferences([]metav1.OwnerReference{{Kind: "Foo", Name: "b", UID: "b-uid"}})
+			b := a.DeepCopy()
+			b.SetName("b")
+			b.SetUID("b-uid")
+			b.SetOwnerReferences([]metav1.OwnerReference{{Kind: "Foo", Name: "a", UID: "a-uid"}})
+
+			pod := unstructured.Unstructured{}
+			pod.SetKind(common.KIND_POD)
+			pod.SetName("not-allowed")
+			pod.SetNamespace(namespace)
+			pod.SetOwnerReferences([]metav1.OwnerReference{
+				{Kind: "Foo", Name: "a", UID: "a-uid"},
+				{Kind: common.KIND_REPLICA_SET, Name: replicaSetName, UID: "wrong"},
+			})
+			rs := unstructured.Unstructured{}
+			rs.SetKind(common.KIND_REPLICA_SET)
+			rs.SetName(replicaSetName)
+			rs.SetNamespace(namespace)
+			rs.SetUID("right")
+
+			violations, err := allowedPodsValidator.Validate([]unstructured.Unstructured{pod, a, *b, rs})
+			Expect(err).To(Succeed())
+			Expect(violations).To(HaveLen(1))
+			Expect(violations[0].Details).To(ContainElement(common.Detail{
+				Key:       common.DetailIssue,
+				Values:    []string{"Pod " + namespace + "/not-allowed references ReplicaSet " + replicaSetName + ": owner UID mismatch (referenced=wrong, collected=right)"},
+				Validator: ValidatorName,
+				Inline:    true,
+			}))
+		})
+
+		It("suggests the resource type and root when the owner's kind was not fetched", func() {
+			allowedPodsValidator, err := NewAllowedPodsValidator(ctx, configDirectory)
+			Expect(err).To(Succeed())
+			allowedPodsValidator.(*AllowedPodsValidator).SetFetchedKinds(map[string]bool{common.KIND_POD: true})
+
+			pod := unstructured.Unstructured{}
+			pod.SetKind(common.KIND_POD)
+			pod.SetName("not-allowed")
+			pod.SetNamespace(namespace)
+			pod.SetOwnerReferences([]metav1.OwnerReference{{APIVersion: "example.io/v1alpha1", Kind: "Widget", Name: "w", UID: "u"}})
+
+			violations, err := allowedPodsValidator.Validate([]unstructured.Unstructured{pod})
+			Expect(err).To(Succeed())
+			Expect(violations).To(HaveLen(1))
+			Expect(violations[0].Suggestions).To(HaveLen(2))
+			Expect(violations[0].Suggestions[0].Snippet).To(Equal("- kind: Pod\n  name: not-allowed\n  namespace: " + namespace + "\n"))
+			Expect(violations[0].Suggestions[1].Type).To(Equal(&common.ResourceType{Group: "example.io", Version: "v1alpha1", Kind: "Widget"}))
+			Expect(violations[0].Suggestions[1].Snippet).To(ContainSubstring("resource: <plural of Widget>"))
 		})
 
 		It("pod is NOT in allowlist", func() {

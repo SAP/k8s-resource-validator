@@ -44,10 +44,15 @@ type ReadinessValidator struct {
 	configDir              string
 	logger                 logr.Logger
 	ignoreMissingResources bool
+	fetchedKinds           map[string]bool
 }
 
 func (v *ReadinessValidator) GetName() string {
 	return ValidatorName
+}
+
+func (v *ReadinessValidator) SetFetchedKinds(kinds map[string]bool) {
+	v.fetchedKinds = kinds
 }
 
 // validates all the resources from readinesslist are ready
@@ -64,10 +69,17 @@ func (v *ReadinessValidator) Validate(resources []unstructured.Unstructured) ([]
 	for _, readinesslistItem := range readinesslist {
 		resource, found := getReadinesslistItemResource(resources, readinesslistItem)
 		if !found {
+			if v.fetchedKinds != nil && !v.fetchedKinds[readinesslistItem.Kind] {
+				common.LogSystem(v.logger, common.VerbosityWarning,
+					"kind is not declared in additionalResourceTypes.yaml, so readiness was NOT checked; add the resource type to additionalResourceTypes.yaml",
+					common.ResourceFields(readinesslistItem.Kind, readinesslistItem.Name, readinesslistItem.Namespace)...)
+				continue
+			}
 			if v.ignoreMissingResources {
-				v.logger.V(2).Info("could not find readinesslist item, but set to ignore")
+				common.LogSystem(v.logger, common.VerbositySkipped, "could not find readinesslist item, but set to ignore",
+					common.ResourceFields(readinesslistItem.Kind, readinesslistItem.Name, readinesslistItem.Namespace)...)
 			} else {
-				violation := common.NewViolation(*resource, "readiness violation", 1, ValidatorName)
+				violation := common.NewViolation(*resource, "readiness violation: resource not found", 1, ValidatorName)
 				violations = append(violations, violation)
 			}
 			continue
@@ -79,15 +91,16 @@ func (v *ReadinessValidator) Validate(resources []unstructured.Unstructured) ([]
 			msg := fmt.Sprintf("could not determine readiness of resource Kind: %s Name: %s Namespace: %s",
 				resource.GetKind(), resource.GetName(), resource.GetNamespace())
 			cumulativeErr = errors.Join(cumulativeErr, err, errors.New(msg))
-			v.logger.Error(err, msg)
+			common.LogSystemError(v.logger, err, msg,
+				common.ResourceFields(resource.GetKind(), resource.GetName(), resource.GetNamespace())...)
 			continue
 		}
 
 		if isReady {
-			v.logger.V(2).Info(fmt.Sprintf("resource Kind: %s Name: %s Namespace: %s is ready",
-				resource.GetKind(), resource.GetName(), resource.GetNamespace()))
+			common.LogSystem(v.logger, common.VerbosityValid, "resource is ready",
+				common.ResourceFields(resource.GetKind(), resource.GetName(), resource.GetNamespace())...)
 		} else {
-			violation := common.NewViolation(*resource, "readiness violation", 1, ValidatorName)
+			violation := common.NewViolation(*resource, "readiness violation: resource is not ready", 1, ValidatorName)
 			violations = append(violations, violation)
 		}
 	}
@@ -101,12 +114,14 @@ func (v *ReadinessValidator) readReadinesslist(dir string) ([]ReadinesslistItem,
 
 	content, err := afero.ReadFile(v.appFs, readinesslistFileFullPath)
 	if err != nil {
-		v.logger.Error(err, "couldn't find readinesslist file", readinesslistFileFullPath)
+		common.LogSystemError(v.logger, err, "couldn't find readinesslist file",
+			"path", readinesslistFileFullPath)
 		return nil, err
 	} else {
 		err := yaml.Unmarshal(content, &readinesslist)
 		if err != nil {
-			v.logger.Error(err, "couldn't parse readinesslist file")
+			common.LogSystemError(v.logger, err, "couldn't parse readinesslist file",
+				"path", readinesslistFileFullPath)
 			return nil, err
 		}
 	}

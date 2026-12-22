@@ -1,6 +1,8 @@
 package common
 
 import (
+	"strings"
+
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 )
 
@@ -17,11 +19,53 @@ type Validator interface {
 	GetName() string
 }
 
+/*
+FetchedKindsAware is an optional interface for validators that need to know which resource kinds were fetched.
+Validation calls SetFetchedKinds() before calling Validate().
+*/
+type FetchedKindsAware interface {
+	SetFetchedKinds(kinds map[string]bool)
+}
+
 type Violation struct {
 	Message       string                     // an error describing the violation
 	Resource      *unstructured.Unstructured // the violating resource
 	Level         int                        // verbosity level: 0 is the most severe
 	ValidatorName string
+	Details       []Detail // optional structured facts; see Detail
+	Suggestions   []Suggestion
+}
+
+// Detail is a named list of values describing a violation, such as container images.
+type Detail struct {
+	Key       string
+	Values    []string
+	Validator string // empty if the detail describes the resource; otherwise the validator it belongs to
+	Inline    bool   // render each value on its own line as "[key] value", rather than a key with nested values
+}
+
+// String renders the detail as key=value, or key=[v1, v2] for multiple values.
+func (d Detail) String() string {
+	if len(d.Values) == 1 {
+		return d.Key + "=" + d.Values[0]
+	}
+	return d.Key + "=[" + strings.Join(d.Values, ", ") + "]"
 }
 
 type AbortFunc func() (bool, error)
+
+// Suggestion is a configuration change that may resolve a violation. It is only shown in the HTML report.
+type Suggestion struct {
+	Validator string        // the validator whose check the suggestion belongs to
+	Intro     string        // for example "You can add these root resources to the allowlist.yaml file:"
+	Snippet   string        // YAML to add to the configuration file
+	Type      *ResourceType // set if the suggestion is to add a resource type
+}
+
+// ResourceType identifies a resource type to add to additionalResourceTypes.yaml.
+type ResourceType struct {
+	Group    string
+	Version  string
+	Kind     string
+	Resource string // the plural name; empty if unknown
+}
