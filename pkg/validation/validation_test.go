@@ -364,8 +364,66 @@ var _ = Describe("k8s-resource-validator tests", func() {
 		Expect(validation.AbortValidationConfigMapNamespace).To(Equal(a))
 		Expect(validation.AbortValidationConfigMapName).To(Equal(b))
 		Expect(validation.AbortValidationConfigMapField).To(Equal(c))
-		Expect(common.ExemptPodLabelName).To(Equal(d))
-		Expect(common.ExemptPodLabelValue).To(Equal(e))
+		Expect(validation.legacyExemption.Labels).To(Equal(map[string]string{d: e}))
+	})
+
+	Describe("exemptions file", func() {
+		AfterEach(func() {
+			common.ExemptionRules = nil
+		})
+
+		writeFile := func(name, content string) {
+			_ = appFs.MkdirAll(configDirectory, 0755)
+			_ = afero.WriteFile(appFs, filepath.Join(configDirectory, name), []byte(content), 0644)
+		}
+
+		It("loads rules", func() {
+			writeFile(exemptionsFileName, "- name: gardener\n  labels:\n    managed-by: gardener\n  namespaces: [garden]\n  validators: [\"built-in:freshness\"]\n")
+			_, err := NewValidation(ctx)
+			Expect(err).To(Succeed())
+			Expect(common.ExemptionRules).To(Equal([]common.ExemptionRule{{
+				Name: "gardener", Labels: map[string]string{"managed-by": "gardener"},
+				Namespaces: []string{"garden"}, Validators: []string{"built-in:freshness"},
+			}}))
+		})
+
+		It("has no rules when the file is missing", func() {
+			_, err := NewValidation(ctx)
+			Expect(err).To(Succeed())
+			Expect(common.ExemptionRules).To(BeEmpty())
+		})
+
+		It("fails on unknown fields", func() {
+			writeFile(exemptionsFileName, "- name: x\n  labels: {a: b}\n  validator: [\"built-in:freshness\"]\n")
+			_, err := NewValidation(ctx)
+			Expect(err).To(HaveOccurred())
+		})
+
+		It("fails on rules without selectors", func() {
+			writeFile(exemptionsFileName, "- name: x\n")
+			_, err := NewValidation(ctx)
+			Expect(err).To(HaveOccurred())
+		})
+
+		It("fails on duplicate names", func() {
+			writeFile(exemptionsFileName, "- name: x\n  labels: {a: b}\n- name: x\n  labels: {c: d}\n")
+			_, err := NewValidation(ctx)
+			Expect(err).To(HaveOccurred())
+		})
+
+		It("uses the deprecated config.yaml field only when there is no exemptions file", func() {
+			writeFile(configFileName, "exempt:\n  labelName: \"l\"\n  labelValue: \"v\"\n")
+			_, err := NewValidation(ctx)
+			Expect(err).To(Succeed())
+			Expect(common.ExemptionRules).To(HaveLen(1))
+			Expect(common.ExemptionRules[0].Name).To(Equal(common.LegacyExemptionRuleName))
+
+			writeFile(exemptionsFileName, "- name: new\n  labels: {a: b}\n")
+			_, err = NewValidation(ctx)
+			Expect(err).To(Succeed())
+			Expect(common.ExemptionRules).To(HaveLen(1))
+			Expect(common.ExemptionRules[0].Name).To(Equal("new"))
+		})
 	})
 
 	It("resolves config directory: CONFIG_DIR, then /config/, then pwd", func() {

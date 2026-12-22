@@ -19,6 +19,7 @@ type htmlReport struct {
 	Status          string
 	StatusClass     string
 	Violations      []htmlViolation
+	SystemMessages  []htmlSystemMessage
 	ErrorCount      int
 	InfoCount       int
 	ValidationError string
@@ -31,6 +32,15 @@ type htmlViolation struct {
 	Namespace string
 	Checks    []htmlCheck
 	Facts     []htmlItem // describe the resource itself
+}
+
+type htmlSystemMessage struct {
+	Level     int // sort key, so that errors come before warnings
+	Severity  string
+	Namespace string
+	Kind      string
+	Name      string
+	Details   string
 }
 
 type htmlCheck struct {
@@ -77,6 +87,13 @@ const htmlReportTemplate = `<!doctype html>
     .warning { background: #fff8c5; color: #7d4e00; }
     .fail { background: #ffebe9; color: #cf222e; }
     .validation-error { background: #ffebe9; border-left: 4px solid #cf222e; padding: 0.75rem; }
+    html { scroll-behavior: smooth; }
+    h2 { scroll-margin-top: 1rem; }
+    .tabs { display: flex; flex-wrap: wrap; gap: 0.5rem; margin: 1rem 0; }
+    .tabs a { align-items: center; background: #f6f8fa; border: 1px solid #d0d7de; border-radius: 999px; color: #24292f; display: inline-flex; font-weight: 600; gap: 0.5rem; padding: 0.35rem 0.9rem; text-decoration: none; transition: background 0.15s, border-color 0.15s; }
+    .tabs a:hover { background: #eaeef2; border-color: #afb8c1; }
+    .tabs a:focus-visible { outline: 2px solid #0969da; outline-offset: 2px; }
+    .tabs .count { background: #0969da; border-radius: 999px; color: #fff; font-size: 0.8em; min-width: 1.4em; padding: 0.05em 0.5em; text-align: center; }
     table { border-collapse: collapse; margin-top: 1rem; width: 100%; }
     th, td { border: 1px solid #d0d7de; padding: 0.6rem; text-align: left; vertical-align: top; }
     th { background: #f6f8fa; }
@@ -107,8 +124,13 @@ const htmlReportTemplate = `<!doctype html>
   <p class="generated">Generated {{.GeneratedAt}}</p>
   <p class="cluster-info">Target cluster context <code>{{.ClusterInfo.Context}}</code><br>Target API server <code>{{.ClusterInfo.APIServerHost}}</code></p>
   <p>Status: <span class="status {{.StatusClass}}">{{.Status}}</span></p>
+  <nav class="tabs" aria-label="Report sections">
+    <a href="#violations-heading">Violations <span class="count">{{len .Violations}}</span></a>
+    <a href="#system-messages-heading">System messages <span class="count">{{len .SystemMessages}}</span></a>
+  </nav>
   <p>{{len .Violations}} total violations: {{.ErrorCount}} error{{if ne .ErrorCount 1}}s{{end}}, {{.InfoCount}} info-level violation{{if ne .InfoCount 1}}s{{end}}.</p>
   {{if .ValidationError}}<p class="validation-error">Validation incomplete: {{.ValidationError}}</p>{{end}}
+  <h2 id="violations-heading">Violations</h2>
   {{if .Violations}}
   <table id="violations">
     <thead>
@@ -133,9 +155,34 @@ const htmlReportTemplate = `<!doctype html>
     </tbody>
   </table>
   {{else}}<p>No violations found.</p>{{end}}
+  <h2 id="system-messages-heading">System messages</h2>
+  <p>Messages from the validator itself, such as configuration problems and skipped or exempt resources. Which messages are included depends on the <code>--verbosity</code> setting.</p>
+  {{if .SystemMessages}}
+  <table id="system-messages">
+    <thead>
+      <tr>
+        <th scope="col" aria-sort="ascending"><button type="button" class="sort-button">Severity</button></th>
+        <th scope="col" aria-sort="none"><button type="button" class="sort-button">Namespace</button></th>
+        <th scope="col" aria-sort="none"><button type="button" class="sort-button">Kind</button></th>
+        <th scope="col" aria-sort="none"><button type="button" class="sort-button">Name</button></th>
+        <th scope="col" aria-sort="none"><button type="button" class="sort-button">Details</button></th>
+      </tr>
+    </thead>
+    <tbody>
+      {{range .SystemMessages}}
+      <tr>
+        <td data-sort="{{.Level}}">{{.Severity}}</td>
+        <td>{{.Namespace}}</td>
+        <td>{{.Kind}}</td>
+        <td>{{.Name}}</td>
+        <td class="details">{{.Details}}</td>
+      </tr>
+      {{end}}
+    </tbody>
+  </table>
+  {{else}}<p>No system messages.</p>{{end}}
   <script>
-    const reportTable = document.getElementById("violations");
-    if (reportTable) {
+    function makeSortable(reportTable) {
       const headers = Array.from(reportTable.tHead.rows[0].cells);
       // Size the columns to their content on load and on resize, then freeze them so that
       // expanding or collapsing a details section doesn't shift the layout.
@@ -155,8 +202,8 @@ const htmlReportTemplate = `<!doctype html>
       function sortRows(column, direction) {
         const rows = Array.from(reportTable.tBodies[0].rows);
         rows.sort((left, right) => {
-          const a = left.cells[column].textContent.trim();
-          const b = right.cells[column].textContent.trim();
+          const a = left.cells[column].dataset.sort ?? left.cells[column].textContent.trim();
+          const b = right.cells[column].dataset.sort ?? right.cells[column].textContent.trim();
           return a.localeCompare(b, undefined, { numeric: true, sensitivity: "base" }) * direction;
         });
         rows.forEach(row => reportTable.tBodies[0].appendChild(row));
@@ -171,13 +218,17 @@ const htmlReportTemplate = `<!doctype html>
       });
       sortRows(0, 1);
     }
+    ["violations", "system-messages"].forEach(id => {
+      const table = document.getElementById(id);
+      if (table) makeSortable(table);
+    });
   </script>
 </body>
 </html>
 {{define "items"}}{{range .}}{{if or .Collapsed .Snippet}}<li><details><summary>{{if .Label}}<span class="badge">{{.Label}}</span> {{end}}{{code .Text}}</summary><pre>{{.Snippet}}</pre></details></li>{{else}}<li>{{if .Label}}<span class="badge">{{.Label}}</span> {{end}}{{code .Text}}</li>{{end}}{{end}}{{end}}
 `
 
-func writeHTMLReport(path string, violations []common.Violation, validationErr error, clusterInfo validation.ClusterInfo) error {
+func writeHTMLReport(path string, violations []common.Violation, systemMessages []systemMessage, validationErr error, clusterInfo validation.ClusterInfo) error {
 	if clusterInfo.Context == "" {
 		clusterInfo.Context = "unavailable"
 	}
@@ -247,6 +298,17 @@ func writeHTMLReport(path string, violations []common.Violation, validationErr e
 		report.StatusClass = "pass"
 	}
 
+	for _, message := range systemMessages {
+		report.SystemMessages = append(report.SystemMessages, htmlSystemMessage{
+			Level:     message.Level,
+			Severity:  systemSeverity(message.Level),
+			Namespace: message.Namespace,
+			Kind:      message.Kind,
+			Name:      message.Name,
+			Details:   message.Details,
+		})
+	}
+
 	sort.SliceStable(report.Violations, func(i, j int) bool {
 		return report.Violations[i].Severity < report.Violations[j].Severity
 	})
@@ -263,6 +325,19 @@ func writeHTMLReport(path string, violations []common.Violation, validationErr e
 		return fmt.Errorf("write HTML report %q: %w", path, err)
 	}
 	return nil
+}
+
+func systemSeverity(level int) string {
+	switch level {
+	case common.VerbosityError:
+		return "error"
+	case common.VerbosityWarning:
+		return "warning"
+	case common.VerbositySkipped:
+		return "skipped"
+	default:
+		return "info"
+	}
 }
 
 func htmlChecks(validatorNames, message string) []htmlCheck {

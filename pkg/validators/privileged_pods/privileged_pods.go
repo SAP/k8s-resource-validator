@@ -71,9 +71,9 @@ func (v *PrivilegedPodsValidator) Validate(resources []unstructured.Unstructured
 	var violations []common.Violation
 	for _, pod := range pods {
 		namespace, name := pod.GetNamespace(), pod.GetName()
-		if common.IsExempt(pod) {
+		if rule, exempt := common.FindExemption(pod, ValidatorName); exempt {
 			common.LogSystem(v.logger, common.VerbositySkipped, "is exempt",
-				common.ResourceFields(pod.GetKind(), name, namespace)...)
+				append(common.ResourceFields(pod.GetKind(), name, namespace), "exemption", rule.Name)...)
 			continue
 		}
 

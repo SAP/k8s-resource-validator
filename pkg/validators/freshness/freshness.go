@@ -42,9 +42,9 @@ func (v *FreshnessValidator) Validate(resources []unstructured.Unstructured) (vi
 	pods := common.GetPods(resources)
 
 	for _, p := range pods {
-		if common.IsExempt(p) {
+		if rule, exempt := common.FindExemption(p, ValidatorName); exempt {
 			common.LogSystem(v.logger, common.VerbositySkipped, "is exempt from checking for freshness",
-				common.ResourceFields(p.GetKind(), p.GetName(), p.GetNamespace())...)
+				append(common.ResourceFields(p.GetKind(), p.GetName(), p.GetNamespace()), "exemption", rule.Name)...)
 		} else {
 			podIsStale := isPodStale(p, v.freshnessThresholdInHours)
 			if podIsStale {

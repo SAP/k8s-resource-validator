@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -125,7 +126,7 @@ func TestWriteHTMLReport(t *testing.T) {
 	}}
 
 	clusterInfo := validation.ClusterInfo{Context: "staging", APIServerHost: "api.example.test:6443"}
-	if err := writeHTMLReport(path, violations, nil, clusterInfo); err != nil {
+	if err := writeHTMLReport(path, violations, nil, nil, clusterInfo); err != nil {
 		t.Fatalf("writeHTMLReport() error = %v", err)
 	}
 	output, err := os.ReadFile(path)
@@ -183,7 +184,7 @@ func TestWriteHTMLReport(t *testing.T) {
 	}
 
 	placeholderPath := t.TempDir() + "/placeholder.html"
-	if err := writeHTMLReport(placeholderPath, []common.Violation{{ValidatorName: "validator-x", Message: "aggregated violation"}}, nil, validation.ClusterInfo{}); err != nil {
+	if err := writeHTMLReport(placeholderPath, []common.Violation{{ValidatorName: "validator-x", Message: "aggregated violation"}}, nil, nil, validation.ClusterInfo{}); err != nil {
 		t.Fatalf("writeHTMLReport() with placeholder error = %v", err)
 	}
 	placeholderOutput, err := os.ReadFile(placeholderPath)
@@ -214,7 +215,7 @@ func TestWriteHTMLReportDetailsAndSuggestions(t *testing.T) {
 		Suggestions: []common.Suggestion{{Validator: "built-in:allowed-pods", Intro: "Add `this`:", Snippet: "- kind: Deployment\n"}},
 	}
 	path := t.TempDir() + "/report.html"
-	if err := writeHTMLReport(path, []common.Violation{violation}, nil, validation.ClusterInfo{}); err != nil {
+	if err := writeHTMLReport(path, []common.Violation{violation}, nil, nil, validation.ClusterInfo{}); err != nil {
 		t.Fatal(err)
 	}
 	content, _ := os.ReadFile(path)
@@ -251,5 +252,47 @@ func TestWithDefaultReportPath(t *testing.T) {
 				t.Errorf("got %v, want %v", got, tt.want)
 			}
 		})
+	}
+}
+
+func TestSystemMessagesAreCollectedAndReported(t *testing.T) {
+	var output bytes.Buffer
+	logger, err := newLogger("text", common.VerbositySkipped, &output)
+	if err != nil {
+		t.Fatal(err)
+	}
+	logger, collector := collectSystemMessages(logger)
+
+	common.LogSystem(logger, common.VerbositySkipped, "is exempt", common.ResourceFields("Pod", "p1", "ns1")...)
+	common.LogSystem(logger, common.VerbosityValid, "too verbose")
+	common.LogSystemError(logger, errors.New("boom"), "something failed", "path", "/x")
+	logger.Info("target cluster", "component", common.ComponentName)
+
+	messages := collector.all()
+	if len(messages) != 2 {
+		t.Fatalf("collected %d messages, want 2: %+v", len(messages), messages)
+	}
+	if messages[0].Kind != "Pod" || messages[0].Name != "p1" || messages[0].Namespace != "ns1" || messages[0].Details != "is exempt" {
+		t.Errorf("unexpected first message %+v", messages[0])
+	}
+	if messages[1].Level != common.VerbosityError || messages[1].Details != "something failed: boom path=/x" {
+		t.Errorf("unexpected second message %+v", messages[1])
+	}
+	if !strings.Contains(output.String(), "is exempt") {
+		t.Errorf("logging through the wrapper must still reach the sink, got %q", output.String())
+	}
+
+	path := filepath.Join(t.TempDir(), "report.html")
+	if err := writeHTMLReport(path, nil, messages, nil, validation.ClusterInfo{}); err != nil {
+		t.Fatal(err)
+	}
+	content, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{`href="#violations-heading"`, `href="#system-messages-heading"`, `id="system-messages"`, "is exempt", "something failed: boom path=/x"} {
+		if !strings.Contains(string(content), want) {
+			t.Errorf("report does not contain %q", want)
+		}
 	}
 }

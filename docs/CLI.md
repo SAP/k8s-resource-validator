@@ -53,6 +53,8 @@ k8s-resource-validator -r   # writes validator-<yyyymmdd-hhmmss>.html in the cur
 
 The HTML report is rendered from the collected structured violations. It is independent of the selected log format and includes the validation status and violations in a sortable table, initially ordered by severity. Each Details entry shows the validator in brackets followed by its message. Sortable column headers show arrows indicating the current sort direction.
 
+The top of the report links to the violations table and to a separate system messages table. The latter lists the validator's own messages, such as configuration problems and skipped or exempt resources, with the same severity levels as the [verbosity levels](#verbosity-levels). Which messages are included follows `--verbosity` (or `logging.verbosity`), so use `--verbosity 3` for the most complete report.
+
 The report and logs identify the target cluster using the kubeconfig context and sanitized API server host (hostname and optional port only). In-cluster configuration is labeled `in-cluster`; unavailable metadata is shown as `unavailable`.
 
 ## Verbosity levels

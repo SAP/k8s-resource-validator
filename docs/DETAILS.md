@@ -18,7 +18,7 @@ The alternatives we evaluated allow defining custom policies declaratively. Howe
 ## Security Note
 This library is not designed to prevent malicious activity, and it does not authenticate the resources it checks. In particular:
 * Any setting that is read from the cluster or from the configuration directory is trusted. Anyone who can change the configuration, or stop the validator, can change its behavior.
-* [Exempt resources](#exempt-resources) are identified by resource labels, which can be set by whoever creates or updates the resource. Exemptions are not an authorization decision.
+* [Exempt resources](#exempt-resources) are identified by resource labels (optionally restricted to namespaces), which can be set by whoever creates or updates the resource. Exemptions are not an authorization decision.
 
 Protecting against malicious actors requires securing access to the cluster API and to the validator's configuration, using mechanisms such as [RBAC](https://kubernetes.io/docs/reference/access-authn-authz/rbac/).
 
@@ -75,11 +75,32 @@ Pods that are exempt or listed in the `allowlist` are skipped.
 You can create your own validation logic by implementing the [`Validator`](../pkg/common/types.go) interface.
 
 ## Exempt Resources
-Certain resources can be exempt from validation. This is done by placing a specific `label` with a specific value on that resource.
+Certain resources can be exempt from validation, for example resources that are managed by a platform such as Gardener or Kyma.
 
-Exemption is disabled by default. To enable it, set both the `exempt.labelName` and `exempt.labelValue` configuration fields. Only one label name and value pair can be configured.
+Exemption is disabled by default. To enable it, list one or more rules in `exemptions.yaml`. Each rule has a unique `name` and these fields:
+* `labels` - labels (name and value) that the resource must all have.
+* `namespaces` - namespaces in which the resource must be.
+* `validators` - the validators from which matching resources are exempt, for example `built-in:freshness`. If omitted, the rule applies to all validators.
 
-Exemptions are based on labels set on the resource itself. Anyone who can create or update the resource can add the label, so exemptions are intended for intentional exclusions by trusted administrators and CI pipelines, not as a security control. Each exemption is logged at the info level.
+At least one of `labels` and `namespaces` is required. A resource is exempt from a validator if it matches all the selectors of any rule that applies to that validator. For example:
+
+```yaml
+- name: gardener
+  labels:
+    resources.gardener.cloud/managed-by: gardener
+  namespaces: [kube-system, garden]
+  validators: ["built-in:allowed-pods", "built-in:freshness"]
+- name: kyma
+  labels:
+    kyma-project.io/managed-by: declarative-v2
+  namespaces: [kyma-system]
+```
+
+The file is parsed strictly: unknown fields, duplicate rule names, and rules without selectors cause an error. A rule that refers to a validator that is not being run is logged, since this usually indicates a typo.
+
+Exemptions are a guard against administrator mistakes, not a security control. Anyone who can create or update a resource can add labels to it, so restrict rules with `namespaces`, and use RBAC or admission control to restrict who can set the labels in those namespaces. Each exemption is logged, including the name of the rule that exempted the resource.
+
+The deprecated `exempt.labelName` and `exempt.labelValue` fields of `config.yaml` define a single rule that applies to all validators in all namespaces. They are used only if `exemptions.yaml` does not exist, and a deprecation warning is logged.
 
 Note that the validator you run must support this feature for the resource to actually be exempt from validation. The allowed pods, freshness, and privileged pods validators support exemptions. The readiness validator does not.
 
@@ -118,7 +139,8 @@ Each configuration file is looked up separately, in the first of the following l
 3. The current working directory.
 
 The configuration directory may contain the following files:
-* `config.yaml` - used for general app configuration, such as `abort` and `exempt` settings. It may also include values for specific validators.
+* `config.yaml` - used for general app configuration, such as `abort` settings. It may also include values for specific validators.
+* `exemptions.yaml` - used to define [exemption rules](#exempt-resources).
 * `additionalResourceTypes.yaml` - used to determine which resource kinds to include in validations.
 * `allowlist.yaml` - used by the built-in allowed pods validator.
 * `readinesslist.yaml` - used by the built-in readiness validator.
@@ -132,12 +154,6 @@ abort:
   configMapNamespace: "default"
   configMapName: "resource-validation-abort"
   configMapField: "deploying"
-
-# skip allowed pods, freshness, and privileged pods validations for Pods that have a specific label
-# for example, a controller might label certain Pods to indicate that they are managed by that controller
-exempt:
-  labelName: "helmcharts.helm.cattle.io/chart"
-  labelValue: "traefik"
 
 # resource age, above which, it is defined as stale
 freshness:

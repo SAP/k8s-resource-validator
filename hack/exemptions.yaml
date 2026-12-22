@@ -1,0 +1,12 @@
+# skip the allowed pods, freshness, and privileged pods validations for Pods that have specific labels
+# for example, a controller might label certain Pods to indicate that they are managed by that controller
+- name: traefik
+  labels:
+    helmcharts.helm.cattle.io/chart: traefik
+  namespaces: [kube-system]
+  validators: ["built-in:allowed-pods", "built-in:freshness", "built-in:privileged-pods"]
+- name: gardener
+  labels:
+    resources.gardener.cloud/managed-by: gardener
+  namespaces: [k8s-resource-validator]
+  validators: ["built-in:allowed-pods", "built-in:freshness", "built-in:privileged-pods"]

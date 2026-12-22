@@ -59,6 +59,7 @@ func main() {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(2)
 	}
+	logger, systemMessages := collectSystemMessages(logger)
 
 	ctx := context.Background()
 	ctx = logr.NewContext(ctx, logger)
@@ -123,7 +124,7 @@ func main() {
 	}
 
 	if *reportPath != "" {
-		reportErr := writeHTMLReport(*reportPath, aggregatedViolations, validateErr, clusterInfo)
+		reportErr := writeHTMLReport(*reportPath, aggregatedViolations, systemMessages.all(), validateErr, clusterInfo)
 		if reportErr != nil {
 			logger.Error(reportErr, "failed to write HTML report")
 			if err == nil {

@@ -1,9 +1,11 @@
 package validation
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -28,6 +30,7 @@ import (
 const (
 	additionalResourceTypesFile = "additionalResourceTypes.yaml"
 	configFileName              = "config.yaml"
+	exemptionsFileName          = "exemptions.yaml"
 	defaultConfigDirectory      = "/config/"
 )
 
@@ -44,6 +47,7 @@ type Validation struct {
 	PreValidated                      bool
 	fetchErr                          error
 	fetchedKinds                      map[string]bool
+	legacyExemption                   *common.ExemptionRule
 }
 
 func NewValidation(ctx context.Context) (*Validation, error) {
@@ -57,6 +61,9 @@ func NewValidation(ctx context.Context) (*Validation, error) {
 	response.logger = logger
 
 	response.loadConfiguration()
+	if err := response.loadExemptions(); err != nil {
+		return nil, err
+	}
 
 	response.PreValidated = false
 
@@ -146,6 +153,8 @@ func (v *Validation) Validate(validators []common.Validator) ([]common.Violation
 	if aborted {
 		return violations, cumulativeErr
 	}
+
+	v.warnAboutUnknownExemptionValidators(validators)
 
 	for _, validator := range validators {
 		func() {
@@ -255,6 +264,84 @@ func (v *Validation) shouldAbortValidation(ctx context.Context, client K8SProvid
 	return false, message, nil
 }
 
+/*
+loadExemptions sets common.ExemptionRules from exemptions.yaml.
+
+The deprecated exempt field of config.yaml is only used if exemptions.yaml does not exist.
+A missing file means there are no exemptions. A malformed file is an error.
+*/
+func (v *Validation) loadExemptions() error {
+	common.ExemptionRules = nil
+
+	path := filepath.Join(ResolveConfigDirectory(v.appFs, exemptionsFileName), exemptionsFileName)
+	content, err := afero.ReadFile(v.appFs, path)
+	fileExists := err == nil
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		common.LogSystemError(v.logger, err, "couldn't read exemptions file", "path", path)
+		return err
+	}
+
+	if v.legacyExemption != nil {
+		if fileExists {
+			common.LogSystem(v.logger, common.VerbositySkipped,
+				"ignoring deprecated exempt field in "+configFileName+" because "+exemptionsFileName+" exists",
+				"path", path)
+		} else {
+			common.LogSystem(v.logger, common.VerbositySkipped,
+				"the exempt field in "+configFileName+" is deprecated; move it to "+exemptionsFileName+
+					" and restrict it to specific namespaces and validators")
+			common.ExemptionRules = []common.ExemptionRule{*v.legacyExemption}
+		}
+	}
+
+	if !fileExists {
+		if v.legacyExemption == nil {
+			common.LogSystem(v.logger, common.VerbositySkipped, "couldn't find exemptions file", "path", path)
+		}
+		return nil
+	}
+
+	var rules []common.ExemptionRule
+	decoder := yaml.NewDecoder(bytes.NewReader(content))
+	decoder.KnownFields(true)
+	if err := decoder.Decode(&rules); err != nil && !errors.Is(err, io.EOF) {
+		common.LogSystemError(v.logger, err, "couldn't parse exemptions file", "path", path)
+		return err
+	}
+	seen := map[string]bool{}
+	for _, rule := range rules {
+		if err := rule.Validate(); err != nil {
+			common.LogSystemError(v.logger, err, "invalid exemptions file", "path", path)
+			return err
+		}
+		if seen[rule.Name] {
+			err := fmt.Errorf("duplicate exemption rule name %q", rule.Name)
+			common.LogSystemError(v.logger, err, "invalid exemptions file", "path", path)
+			return err
+		}
+		seen[rule.Name] = true
+	}
+	common.ExemptionRules = rules
+	return nil
+}
+
+// warnAboutUnknownExemptionValidators logs exemption rules that refer to validators that are not being run,
+// which usually indicates a typo.
+func (v *Validation) warnAboutUnknownExemptionValidators(validators []common.Validator) {
+	running := map[string]bool{}
+	for _, validator := range validators {
+		running[validator.GetName()] = true
+	}
+	for _, rule := range common.ExemptionRules {
+		for _, name := range rule.Validators {
+			if !running[name] {
+				common.LogSystem(v.logger, common.VerbositySkipped, "exemption rule refers to a validator that is not being run",
+					"exemption", rule.Name, "validator", name)
+			}
+		}
+	}
+}
+
 func (v *Validation) loadConfiguration() {
 	k := koanf.New(".")
 
@@ -264,12 +351,12 @@ func (v *Validation) loadConfiguration() {
 	}
 	k.Load(rawbytes.Provider(content), koanfYaml.Parser())
 
+	v.legacyExemption = nil
 	if k.String("exempt.labelName") != "" {
-		common.ExemptPodLabelName = k.String("exempt.labelName")
-	}
-
-	if k.String("exempt.labelValue") != "" {
-		common.ExemptPodLabelValue = k.String("exempt.labelValue")
+		v.legacyExemption = &common.ExemptionRule{
+			Name:   common.LegacyExemptionRuleName,
+			Labels: map[string]string{k.String("exempt.labelName"): k.String("exempt.labelValue")},
+		}
 	}
 
 	if k.String("abort.configMapName") != "" {

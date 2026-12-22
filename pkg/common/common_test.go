@@ -62,7 +62,7 @@ var _ = Describe("Utils", func() {
 
 			resource.SetLabels(labels)
 
-			Expect(IsExempt(resource)).To(BeTrue())
+			Expect(IsExempt(resource, "built-in:test")).To(BeTrue())
 		})
 
 		It("resource is not exempt when label does not match", func() {
@@ -79,7 +79,7 @@ var _ = Describe("Utils", func() {
 				},
 			}
 
-			Expect(IsExempt(resource)).To(BeFalse())
+			Expect(IsExempt(resource, "built-in:test")).To(BeFalse())
 		})
 
 		It("resource is not exempt when ExemptPodLabelName is empty (default, opt-in disabled)", func() {
@@ -102,7 +102,63 @@ var _ = Describe("Utils", func() {
 			}
 			resource.SetLabels(labels)
 
-			Expect(IsExempt(resource)).To(BeFalse())
+			Expect(IsExempt(resource, "built-in:test")).To(BeFalse())
+		})
+
+		Describe("exemption rules", func() {
+			var pod unstructured.Unstructured
+
+			BeforeEach(func() {
+				pod = unstructured.Unstructured{Object: map[string]interface{}{
+					"apiVersion": "v1",
+					"kind":       KIND_POD,
+					"metadata":   map[string]interface{}{"name": "name", "namespace": "kube-system"},
+				}}
+				pod.SetLabels(map[string]string{"managed-by": "gardener"})
+			})
+
+			AfterEach(func() {
+				ExemptionRules = nil
+			})
+
+			It("matches only the listed validators", func() {
+				ExemptionRules = []ExemptionRule{{Name: "g", Labels: map[string]string{"managed-by": "gardener"}, Validators: []string{"built-in:freshness"}}}
+				Expect(IsExempt(pod, "built-in:freshness")).To(BeTrue())
+				Expect(IsExempt(pod, "built-in:privileged-pods")).To(BeFalse())
+			})
+
+			It("applies to all validators when none are listed", func() {
+				ExemptionRules = []ExemptionRule{{Name: "g", Labels: map[string]string{"managed-by": "gardener"}}}
+				Expect(IsExempt(pod, "built-in:privileged-pods")).To(BeTrue())
+			})
+
+			It("requires the namespace to match as well as the labels", func() {
+				ExemptionRules = []ExemptionRule{{Name: "g", Labels: map[string]string{"managed-by": "gardener"}, Namespaces: []string{"garden"}}}
+				Expect(IsExempt(pod, "built-in:freshness")).To(BeFalse())
+				pod.SetNamespace("garden")
+				Expect(IsExempt(pod, "built-in:freshness")).To(BeTrue())
+			})
+
+			It("requires all labels to match", func() {
+				ExemptionRules = []ExemptionRule{{Name: "g", Labels: map[string]string{"managed-by": "gardener", "other": "x"}}}
+				Expect(IsExempt(pod, "built-in:freshness")).To(BeFalse())
+			})
+
+			It("uses any matching rule", func() {
+				ExemptionRules = []ExemptionRule{
+					{Name: "kyma", Labels: map[string]string{"managed-by": "kyma"}},
+					{Name: "gardener", Labels: map[string]string{"managed-by": "gardener"}},
+				}
+				rule, ok := FindExemption(pod, "built-in:freshness")
+				Expect(ok).To(BeTrue())
+				Expect(rule.Name).To(Equal("gardener"))
+			})
+
+			It("rejects rules without a name or selector", func() {
+				Expect(ExemptionRule{Labels: map[string]string{"a": "b"}}.Validate()).NotTo(Succeed())
+				Expect(ExemptionRule{Name: "x"}.Validate()).NotTo(Succeed())
+				Expect(ExemptionRule{Name: "x", Namespaces: []string{"ns"}}.Validate()).To(Succeed())
+			})
 		})
 
 		It("new violation", func() {
