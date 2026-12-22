@@ -21,7 +21,7 @@ CONFIG_DIR=/home/config ./bin/k8s-resource-validator
 | Flag | Default | Meaning |
 | --- | --- | --- |
 | `--output text\|json`, `-o` | `text` | Log format; see [Output format](#output-format). |
-| `--report PATH`, `-r PATH` | | Write an HTML report to `PATH`. |
+| `--report [PATH]`, `-r [PATH]` | | Write an HTML report to `PATH`. Without a `PATH`, writes `validator-<yyyymmdd-hhmmss>.html` to the current directory. |
 | `--verbosity 0-3` | 2 | Log verbosity; overrides `logging.verbosity` in `config.yaml`. See [Verbosity levels](#verbosity-levels). |
 | `--help`, `-h` | | Print the usage and exit with 0. |
 
@@ -46,6 +46,7 @@ To write a browsable report of the validation results:
 ```sh
 k8s-resource-validator --report report.html
 k8s-resource-validator -o json -r report.html
+k8s-resource-validator -r   # writes validator-<yyyymmdd-hhmmss>.html in the current directory
 ```
 
 ![HTML report](report.png)

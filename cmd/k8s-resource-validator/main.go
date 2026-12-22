@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/go-logr/logr"
 	"github.com/go-logr/logr/funcr"
@@ -35,10 +36,10 @@ func main() {
 	const outputUsage = "output format: text (key=value) or json (one JSON object per line; use 'jq -s .' to get an array)"
 	output := flag.String("output", "text", outputUsage)
 	flag.StringVar(output, "o", "text", "shorthand for --output")
-	reportPath := flag.String("report", "", "write an HTML report to PATH")
-flag.StringVar(reportPath, "r", "", "shorthand for --report")
+	reportPath := flag.String("report", "", "write an HTML report to PATH; without a value, writes validator-<timestamp>.html to the current directory")
+	flag.StringVar(reportPath, "r", "", "shorthand for --report")
 	verbosityFlag := flag.Int("verbosity", -1, "log verbosity (0-3); overrides logging.verbosity in config.yaml")
-	flag.Parse()
+	flag.CommandLine.Parse(withDefaultReportPath(os.Args[1:], time.Now()))
 
 	appFs := afero.NewOsFs()
 	configDir := validation.ResolveConfigDirectory(appFs, "config.yaml")
@@ -128,10 +129,32 @@ flag.StringVar(reportPath, "r", "", "shorthand for --report")
 			if err == nil {
 				err = reportErr
 			}
+		} else {
+			logger.Info("HTML report written", "path", *reportPath)
 		}
 	}
 
 	os.Exit(exitCode(validateErr, err, aggregatedViolations))
+}
+
+// withDefaultReportPath gives --report/-r a default file name if it is not followed by a value,
+// since the flag package can't express an optional value.
+func withDefaultReportPath(args []string, now time.Time) []string {
+	result := make([]string, 0, len(args))
+	for i, arg := range args {
+		if arg == "--" {
+			result = append(result, args[i:]...)
+			break
+		}
+		switch arg {
+		case "-r", "--r", "-report", "--report":
+			if i+1 == len(args) || strings.HasPrefix(args[i+1], "-") {
+				arg += "=validator-" + now.Format("20060102-150405") + ".html"
+			}
+		}
+		result = append(result, arg)
+	}
+	return result
 }
 
 const (
@@ -189,6 +212,8 @@ func getCustomViolations(originalViolations []common.Violation) []common.Violati
 					details.WriteByte('\n')
 				}
 				validators.WriteString(aViolation.ValidatorName)
+				aggregatedViolation.Details = common.MergeDetails(aggregatedViolation.Details, aViolation.Details...)
+				aggregatedViolation.Suggestions = common.MergeSuggestions(aggregatedViolation.Suggestions, aViolation.Suggestions...)
 				details.WriteString(aViolation.ValidatorName)
 				details.WriteString(": ")
 				details.WriteString(aViolation.Message)

@@ -172,6 +172,8 @@ func (v *Validation) Validate(validators []common.Validator) ([]common.Violation
 		}()
 	}
 
+	resolveSuggestedResourceTypes(v.Client, violations)
+
 	return violations, cumulativeErr
 }
 

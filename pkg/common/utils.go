@@ -82,6 +82,10 @@ func IsExempt(resource unstructured.Unstructured) bool {
 
 func NewViolation(resource unstructured.Unstructured, message string, level int, validatorName string) Violation {
 	response := Violation{Resource: &resource, Level: level, Message: message, ValidatorName: validatorName}
+	// a resource without a spec is only a reference (e.g. one that was not found), so there is nothing to describe
+	if _, hasSpec := resource.Object["spec"]; resource.GetKind() == KIND_POD && hasSpec {
+		response.Details = PodDetails(resource)
+	}
 	return response
 }
 

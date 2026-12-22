@@ -5,8 +5,10 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/SAP/k8s-resource-validator/pkg/common"
 	"github.com/SAP/k8s-resource-validator/pkg/validation"
@@ -145,8 +147,8 @@ func TestWriteHTMLReport(t *testing.T) {
 		"color: #0550ae;",
 		"Violations found",
 		"2 total violations: 1 error, 1 info-level violation.",
-		"<li>[built-in:allowed-pods] not in allowlist</li><li>[built-in:readiness] not ready</li>",
-		"<li>[built-in:freshness] &lt;script&gt;alert(&#39;unsafe&#39;)&lt;/script&gt;</li>",
+		"<li><span class=\"badge\">built-in:allowed-pods</span> not in allowlist</li><li><span class=\"badge\">built-in:readiness</span> not ready</li>",
+		"<li><span class=\"badge\">built-in:freshness</span> &lt;script&gt;alert(&#39;unsafe&#39;)&lt;/script&gt;</li>",
 		"&lt;script&gt;alert(&#39;unsafe&#39;)&lt;/script&gt;",
 		"sortRows(0, 1)",
 		`grid-template-columns: max-content 1em`,
@@ -193,5 +195,61 @@ func TestWriteHTMLReport(t *testing.T) {
 	}
 	if !strings.Contains(string(placeholderOutput), "Target cluster context <code>unavailable</code><br>Target API server <code>unavailable</code>") {
 		t.Error("HTML report should show unavailable cluster details when none are provided")
+	}
+}
+
+func TestWriteHTMLReportDetailsAndSuggestions(t *testing.T) {
+	pod := unstructured.Unstructured{}
+	pod.SetKind("Pod")
+	pod.SetName("p")
+	violation := common.Violation{
+		Resource:      &pod,
+		ValidatorName: "built-in:allowed-pods",
+		Message:       "NOT found in allowlist",
+		Details: []common.Detail{
+			{Key: common.DetailImages, Values: []string{"img:1"}},
+			{Key: common.DetailServiceAccount, Values: []string{"sa"}, Inline: true},
+			{Key: common.DetailRoots, Values: []string{"Deployment ns/d"}, Validator: "built-in:allowed-pods"},
+		},
+		Suggestions: []common.Suggestion{{Validator: "built-in:allowed-pods", Intro: "Add `this`:", Snippet: "- kind: Deployment\n"}},
+	}
+	path := t.TempDir() + "/report.html"
+	if err := writeHTMLReport(path, []common.Violation{violation}, nil, validation.ClusterInfo{}); err != nil {
+		t.Fatal(err)
+	}
+	content, _ := os.ReadFile(path)
+	for _, want := range []string{
+		"<details><summary>images (1)</summary><pre>- img:1\n</pre></details>",
+		"<span class=\"badge\">serviceAccount</span> sa",
+		"<details><summary>💡 Add <code>this</code>:</summary><pre>- kind: Deployment\n</pre></details>",
+	} {
+		if !strings.Contains(string(content), want) {
+			t.Errorf("report is missing %q", want)
+		}
+	}
+	if strings.Contains(string(content), "Deployment ns/d") {
+		t.Error("roots detail should be replaced by the allowlist suggestion")
+	}
+}
+
+func TestWithDefaultReportPath(t *testing.T) {
+	now := time.Date(2026, 12, 22, 13, 56, 55, 0, time.UTC)
+	tests := []struct {
+		name string
+		args []string
+		want []string
+	}{
+		{"bare at end", []string{"-r"}, []string{"-r=validator-20261222-135655.html"}},
+		{"bare before flag", []string{"--report", "-o", "json"}, []string{"--report=validator-20261222-135655.html", "-o", "json"}},
+		{"with value", []string{"-r", "out.html", "-o", "json"}, []string{"-r", "out.html", "-o", "json"}},
+		{"with equals", []string{"-r=out.html"}, []string{"-r=out.html"}},
+		{"after separator", []string{"--", "-r"}, []string{"--", "-r"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := withDefaultReportPath(tt.args, now); !reflect.DeepEqual(got, tt.want) {
+				t.Errorf("got %v, want %v", got, tt.want)
+			}
+		})
 	}
 }

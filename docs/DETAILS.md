@@ -34,6 +34,10 @@ The [allowed pods validator](../pkg/validators/allowed_pods/) ensures that all r
 
 Read more about the [`allowlist`](#allowlist-format) format.
 
+An owner reference is only followed if it resolves to a collected resource with the same kind, name, namespace and UID. The `controller` flag is not required, because it is self-asserted and conveys no trust. Note that anyone who can create a `Pod` can reference a real, allowlisted owner by its UID; the validator does not verify that the owner actually manages the `Pod`.
+
+Pod violations (from any validator) include the pod's container `images`, `initImages` and `serviceAccount`. Allowed pods violations also include `roots`: the top-most owners of the pod (for example, the `Deployment` above a `ReplicaSet`), or the pod itself if it has no owner.
+
 ### Readiness
 The [readiness validator](../pkg/validators/readiness/) verifies that resources listed in a predefined `readinesslist` are ready.
 

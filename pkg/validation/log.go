@@ -89,6 +89,9 @@ func logStructured(logger logr.Logger, violation common.Violation, isError bool)
 	fields = append(fields, common.ResourceFields(
 		violation.Resource.GetKind(), violation.Resource.GetName(), violation.Resource.GetNamespace())...)
 	fields = append(fields, "validator", violation.ValidatorName, "details", violation.Message)
+	for _, detail := range violation.Details {
+		fields = append(fields, detail.Key, detail.Values)
+	}
 
 	if isError {
 		logger.Error(nil, "violation", fields...)
@@ -107,6 +110,9 @@ func logLegacy(logger logr.Logger, violation common.Violation, isError bool) {
 		violation.ValidatorName,
 		violation.Message,
 	)
+	if len(violation.Details) > 0 {
+		violationString += "; " + common.DetailsString(violation.Details)
+	}
 
 	if isError {
 		logger.Error(nil, "error violations", resourceString, violationString)
