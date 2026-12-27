@@ -107,6 +107,90 @@ var _ = Describe("Allowed Pods", func() {
 			Expect(allowedPods).To(HaveLen(1))
 		})
 
+		It("pod with a cluster-scoped owner in allowlist is allowed by matching UID", func() {
+			allowlist := "- name: cluster-owner\n  kind: ClusterRole\n"
+			Expect(afero.WriteFile(appFs, filepath.Join(configDirectory, allowlistFile), []byte(allowlist), 0644)).To(Succeed())
+
+			allowedPodsValidator, err := NewAllowedPodsValidator(ctx, configDirectory)
+			Expect(err).To(Succeed())
+
+			ownerUID := types.UID("cluster-owner-uid")
+			pod := test_utils.CreateUnstructuredPodResource(false, "not-allowed", namespace, containerName)
+			pod.SetOwnerReferences([]metav1.OwnerReference{{
+				APIVersion: "rbac.authorization.k8s.io/v1",
+				Kind:       "ClusterRole",
+				Name:       "cluster-owner",
+				UID:        ownerUID,
+			}})
+			owner := unstructured.Unstructured{}
+			owner.SetAPIVersion("rbac.authorization.k8s.io/v1")
+			owner.SetKind("ClusterRole")
+			owner.SetName("cluster-owner")
+			owner.SetUID(ownerUID)
+
+			violations, err := allowedPodsValidator.Validate([]unstructured.Unstructured{pod, owner})
+			Expect(err).To(Succeed())
+			Expect(violations).To(BeEmpty())
+			Expect(allowedPodsValidator.(*AllowedPodsValidator).allowedPods).To(HaveLen(1))
+		})
+
+		It("pod with a cluster-scoped owner and mismatched UID is NOT allowed", func() {
+			allowlist := "- name: cluster-owner\n  kind: ClusterRole\n"
+			Expect(afero.WriteFile(appFs, filepath.Join(configDirectory, allowlistFile), []byte(allowlist), 0644)).To(Succeed())
+
+			allowedPodsValidator, err := NewAllowedPodsValidator(ctx, configDirectory)
+			Expect(err).To(Succeed())
+
+			pod := test_utils.CreateUnstructuredPodResource(false, "not-allowed", namespace, containerName)
+			pod.SetOwnerReferences([]metav1.OwnerReference{{
+				Kind: "ClusterRole",
+				Name: "cluster-owner",
+				UID:  "referenced-uid",
+			}})
+			owner := unstructured.Unstructured{}
+			owner.SetKind("ClusterRole")
+			owner.SetName("cluster-owner")
+			owner.SetUID("collected-uid")
+
+			violations, err := allowedPodsValidator.Validate([]unstructured.Unstructured{pod, owner})
+			Expect(err).To(Succeed())
+			Expect(violations).To(HaveLen(1))
+			Expect(violations[0].Details).To(ContainElement(common.Detail{
+				Key:       common.DetailIssue,
+				Values:    []string{"Pod " + namespace + "/not-allowed references ClusterRole cluster-owner: owner UID mismatch (referenced=referenced-uid, collected=collected-uid)"},
+				Validator: ValidatorName,
+				Inline:    true,
+			}))
+		})
+
+		It("pod with a namespaced owner in another namespace is NOT allowed", func() {
+			allowedPodsValidator, err := NewAllowedPodsValidator(ctx, configDirectory)
+			Expect(err).To(Succeed())
+
+			ownerUID := types.UID("other-namespace-owner")
+			pod := test_utils.CreateUnstructuredPodResource(false, "not-allowed", namespace, containerName)
+			pod.SetOwnerReferences([]metav1.OwnerReference{{
+				Kind: common.KIND_REPLICA_SET,
+				Name: replicaSetName,
+				UID:  ownerUID,
+			}})
+			owner := unstructured.Unstructured{}
+			owner.SetKind(common.KIND_REPLICA_SET)
+			owner.SetName(replicaSetName)
+			owner.SetNamespace("other-namespace")
+			owner.SetUID(ownerUID)
+
+			violations, err := allowedPodsValidator.Validate([]unstructured.Unstructured{pod, owner})
+			Expect(err).To(Succeed())
+			Expect(violations).To(HaveLen(1))
+			Expect(violations[0].Details).To(ContainElement(common.Detail{
+				Key:       common.DetailIssue,
+				Values:    []string{"Pod " + namespace + "/not-allowed references ReplicaSet " + replicaSetName + ": owner is in a different namespace (other-namespace)"},
+				Validator: ValidatorName,
+				Inline:    true,
+			}))
+		})
+
 		It("pod with fake ownerReference (UID mismatch) is NOT allowed", func() {
 			allowedPodsValidator, err := NewAllowedPodsValidator(ctx, configDirectory)
 			Expect(err).To(Succeed())

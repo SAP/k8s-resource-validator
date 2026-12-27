@@ -125,8 +125,9 @@ func matchesAllowlist(allowlist []unstructured.Unstructured, item unstructured.U
 
 // checkAllowlist reports whether item or any of its owners (recursively) is in the allowlist.
 // Each ownerReference is resolved against allResources, which is authoritative: it must match an
-// existing resource by kind, name, namespace and UID. The "controller" flag is deliberately not
-// required, since anyone who can create a pod can set it, so it conveys no trust.
+// existing resource by kind, name, and UID, and must be in the same namespace unless it is
+// cluster-scoped. The "controller" flag is deliberately not required, since anyone who can create
+// a pod can set it, so it conveys no trust.
 func checkAllowlist(allResources, allowlist []unstructured.Unstructured, fetchedKinds map[string]bool, item unstructured.Unstructured, visited map[[3]string]bool) allowlistResult {
 	if matchesAllowlist(allowlist, item) {
 		return allowlistResult{allowed: true}
@@ -149,7 +150,7 @@ func checkAllowlist(allResources, allowlist []unstructured.Unstructured, fetched
 		ownerIdx := common.IndexFunc(allResources, func(r unstructured.Unstructured) bool {
 			return r.GetKind() == ref.Kind &&
 				r.GetName() == ref.Name &&
-				r.GetNamespace() == item.GetNamespace() &&
+				(r.GetNamespace() == item.GetNamespace() || r.GetNamespace() == "") &&
 				r.GetUID() == ref.UID
 		})
 		if ownerIdx == -1 {
@@ -206,7 +207,7 @@ func unresolvedOwnerIssue(allResources []unstructured.Unstructured, item unstruc
 		if r.GetKind() != ref.Kind || r.GetName() != ref.Name {
 			continue
 		}
-		if r.GetNamespace() != item.GetNamespace() {
+		if r.GetNamespace() != item.GetNamespace() && r.GetNamespace() != "" {
 			reason = fmt.Sprintf("owner is in a different namespace (%s)", r.GetNamespace())
 		} else {
 			reason = fmt.Sprintf("owner UID mismatch (referenced=%s, collected=%s)", ref.UID, r.GetUID())
