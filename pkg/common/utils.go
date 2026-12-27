@@ -6,8 +6,6 @@ import (
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
-	"k8s.io/apimachinery/pkg/labels"
-	"k8s.io/apimachinery/pkg/selection"
 )
 
 const (
@@ -22,10 +20,8 @@ const (
 )
 
 var (
-	// ExemptPodLabelName and ExemptPodLabelValue define an optional pod label that marks a pod as exempt
-	// from all validators. Both must be set by the operator; the default is empty (no exemption).
-	// WARNING: pod labels are workload-controlled metadata. Enabling label-based exemption means any
-	// principal who can create or label a pod can bypass validation.
+	// Deprecated: use ExemptionRules. ExemptPodLabelName and ExemptPodLabelValue define a label that
+	// exempts a resource from all validators. The default is empty (no exemption).
 	ExemptPodLabelName  = ""
 	ExemptPodLabelValue = ""
 
@@ -66,22 +62,16 @@ func IndexFunc[E any](s []E, f func(E) bool) int {
 	return -1
 }
 
-func IsExempt(resource unstructured.Unstructured) bool {
-	// When no label name is configured, exemption is disabled. Operators must explicitly opt in.
-	if ExemptPodLabelName == "" {
-		return false
-	}
-	// TODO: support multiple keys?
-	key := ExemptPodLabelName
-	values := []string{ExemptPodLabelValue}
-	var requirementLabels labels.Set = resource.GetLabels()
-	requirement, _ := labels.NewRequirement(key, selection.Equals, values)
-	matches := requirement.Matches(requirementLabels)
-	return matches
+func NewViolation(resource unstructured.Unstructured, message string, level int, validatorName string) Violation {
+	return Violation{Resource: &resource, Level: level, Message: message, ValidatorName: validatorName}
 }
 
-func NewViolation(resource unstructured.Unstructured, message string, level int, validatorName string) Violation {
-	response := Violation{Resource: &resource, Level: level, Message: message, ValidatorName: validatorName}
+func NewDetailedViolation(resource unstructured.Unstructured, message string, level int, validatorName string) DetailedViolation {
+	response := DetailedViolation{Violation: NewViolation(resource, message, level, validatorName)}
+	// a resource without a spec is only a reference (e.g. one that was not found), so there is nothing to describe
+	if _, hasSpec := resource.Object["spec"]; resource.GetKind() == KIND_POD && hasSpec {
+		response.Details = PodDetails(resource)
+	}
 	return response
 }
 
@@ -113,6 +103,26 @@ func GetViolationsGroupedByResource(violations []Violation) [][]Violation {
 
 	response := make([][]Violation, 0, len(tempMap))
 
+	for _, violationsPerResource := range tempMap {
+		response = append(response, violationsPerResource)
+	}
+	return response
+}
+
+func GetDetailedViolationsGroupedByResource(violations []DetailedViolation) [][]DetailedViolation {
+	tempMap := make(map[string][]DetailedViolation)
+
+	for _, violation := range violations {
+		key := fmt.Sprintf("%s-%s-%s-%s",
+			violation.Resource.GetKind(),
+			violation.Resource.GetName(),
+			violation.Resource.GetNamespace(),
+			violation.Resource.GroupVersionKind().Group,
+		)
+		tempMap[key] = append(tempMap[key], violation)
+	}
+
+	response := make([][]DetailedViolation, 0, len(tempMap))
 	for _, violationsPerResource := range tempMap {
 		response = append(response, violationsPerResource)
 	}

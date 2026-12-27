@@ -15,6 +15,13 @@ Although alternative tools exist that validate Kubernetes resources, we had a sp
 
 The alternatives we evaluated allow defining custom policies declaratively. However, the declarative approach proved restrictive for our purposes, so we opted for a pluggable imperative approach.
 
+## Security Note
+This library is not designed to prevent malicious activity, and it does not authenticate the resources it checks. In particular:
+* Any setting that is read from the cluster or from the configuration directory is trusted. Anyone who can change the configuration, or stop the validator, can change its behavior.
+* [Exempt resources](#exempt-resources) are identified by resource labels (optionally restricted to namespaces), which can be set by whoever creates or updates the resource. Exemptions are not an authorization decision.
+
+Protecting against malicious actors requires securing access to the cluster API and to the validator's configuration, using mechanisms such as [RBAC](https://kubernetes.io/docs/reference/access-authn-authz/rbac/).
+
 ## Built-In Validators
 This repo contains implementations for several built-in validators:
 
@@ -26,6 +33,10 @@ The [allowed pods validator](../pkg/validators/allowed_pods/) ensures that all r
 * The `Pod` is exempt from validation (see the [Exemptions](#exempt-resources) section)
 
 Read more about the [`allowlist`](#allowlist-format) format.
+
+An owner reference is only followed if it resolves to a collected resource with the same kind, name, namespace and UID. The `controller` flag is not required, because it is self-asserted and conveys no trust. Note that anyone who can create a `Pod` can reference a real, allowlisted owner by its UID; the validator does not verify that the owner actually manages the `Pod`.
+
+Pod violations (from any validator) include the pod's container `images`, `initImages` and `serviceAccount`. Allowed pods violations also include `roots`: the top-most owners of the pod (for example, the `Deployment` above a `ReplicaSet`), or the pod itself if it has no owner.
 
 ### Readiness
 The [readiness validator](../pkg/validators/readiness/) verifies that resources listed in a predefined `readinesslist` are ready.
@@ -45,20 +56,53 @@ The [freshness validator](../pkg/validators/freshness/) issues violations if the
 ```yaml
 freshness:
   thresholdInHours: 672
+
+# CLI logging verbosity (0 is most severe)
+logging:
+  verbosity: 1
 ```
 
 ### Privileged Pods
-The [privileged pods validator](../pkg/validators/privileged_pods/) issues violations if any pods are running as privileged pods.
+The [privileged pods validator](../pkg/validators/privileged_pods/) issues violations if any pods are running as privileged pods. A pod is considered privileged if any of its init, regular, or ephemeral containers has one of the following settings in its `securityContext`:
+* `procMount` is `Unmasked`
+* `allowPrivilegeEscalation` is `true`
+* `privileged` is `true`
+* `capabilities.add` includes any of the following: `SYS_ADMIN`, `NET_ADMIN`, `SYS_PTRACE`, `SYS_MODULE`, `DAC_OVERRIDE`, `DAC_READ_SEARCH`, `SYS_RAWIO`, `SETUID`, `SETGID`, `SYS_TIME`, `SYS_BOOT`
+
+Pods that are exempt or listed in the `allowlist` are skipped.
 
 ## Custom Validators
 You can create your own validation logic by implementing the [`Validator`](../pkg/common/types.go) interface.
 
 ## Exempt Resources
-Certain resources can be exempt from validation. This is done by placing a specific `label` with a specific value on that resource.
+Certain resources can be exempt from validation, for example resources that are managed by a platform such as Gardener or Kyma.
 
-The name of that `label` and its value are configurable via the `exempt.labelName` and `exempt.labelValue` configuration fields.
+Exemption is disabled by default. To enable it, list one or more rules in `exemptions.yaml`. Each rule has a unique `name` and these fields:
+* `labels` - labels (name and value) that the resource must all have.
+* `namespaces` - namespaces in which the resource must be.
+* `validators` - the validators from which matching resources are exempt, for example `built-in:freshness`. If omitted, the rule applies to all validators.
 
-Note that the validator you run must support this feature for the resource to actually be exempt from validation.
+At least one of `labels` and `namespaces` is required. A resource is exempt from a validator if it matches all the selectors of any rule that applies to that validator. For example:
+
+```yaml
+- name: gardener
+  labels:
+    resources.gardener.cloud/managed-by: gardener
+  namespaces: [kube-system, garden]
+  validators: ["built-in:allowed-pods", "built-in:freshness"]
+- name: kyma
+  labels:
+    kyma-project.io/managed-by: declarative-v2
+  namespaces: [kyma-system]
+```
+
+The file is parsed strictly: unknown fields, duplicate rule names, and rules without selectors cause an error. A rule that refers to a validator that is not being run is logged, since this usually indicates a typo.
+
+Exemptions are a guard against administrator mistakes, not a security control. Anyone who can create or update a resource can add labels to it, so restrict rules with `namespaces`, and use RBAC or admission control to restrict who can set the labels in those namespaces. Each exemption is logged, including the name of the rule that exempted the resource.
+
+The deprecated `exempt.labelName` and `exempt.labelValue` fields of `config.yaml` define a single rule that applies to all validators in all namespaces. They are used only if `exemptions.yaml` does not exist, and a deprecation warning is logged.
+
+Note that the validator you run must support this feature for the resource to actually be exempt from validation. The allowed pods, freshness, and privileged pods validators support exemptions. The readiness validator does not.
 
 ## Aborting Validations
 Occasionally, the target Kubernetes cluster might yield inconsistent validation results. For example, running pods might not the allowlist during deployment of resources to the cluster.
@@ -89,13 +133,32 @@ validationInstance, err := validation.NewValidation(ctx)
 ```
 
 ## Configuration
-By default, the configuration directory is located in `/config/`. You can change this by setting the `CONFIG_DIR` environment variable.
+Each configuration file is looked up separately, in the first of the following locations that applies:
+1. The directory set in the `CONFIG_DIR` environment variable, if it is set.
+2. `/config/`, if the file exists there.
+3. The current working directory.
 
 The configuration directory may contain the following files:
-* `config.yaml` - used for general app configuration, such as `abort` and `exempt` settings. It may also include values for specific validators.
+* `config.yaml` - used for general app configuration, such as `abort` settings. It may also include values for specific validators.
+* `exemptions.yaml` - used to define [exemption rules](#exempt-resources).
 * `additionalResourceTypes.yaml` - used to determine which resource kinds to include in validations.
 * `allowlist.yaml` - used by the built-in allowed pods validator.
 * `readinesslist.yaml` - used by the built-in readiness validator.
+
+An example `config.yaml`, based on [hack/config.yaml](../hack/config.yaml):
+
+```yaml
+# abort all validations if the value of a specific field of a specific ConfigMap is set to "true"
+# this is useful in case the state of cluster resources is in transition (e.g. during deployment)
+abort:
+  configMapNamespace: "default"
+  configMapName: "resource-validation-abort"
+  configMapField: "deploying"
+
+# resource age, above which, it is defined as stale
+freshness:
+  thresholdInHours: 672
+```
 
 ## Resource Kinds
 The Kubernetes Resource Validator validates these built-in Kubernetes [workload](https://kubernetes.io/docs/concepts/workloads/) resources:
@@ -108,14 +171,85 @@ The Kubernetes Resource Validator validates these built-in Kubernetes [workload]
 * `Job`
 * `CronJob`
 
-In order to support additional resources, you can specify which resources the Kubernetes Resource Validator should handle: Place an `additionalResourceTypes.yaml` file in the default configuration directory.
+In order to support additional resources, you can specify which resources the Kubernetes Resource Validator should handle: Place an `additionalResourceTypes.yaml` file in the configuration directory (see [Configuration](#configuration)).
+
+A resource kind that appears in `readinesslist.yaml` must also be declared in `additionalResourceTypes.yaml` (unless it is a built-in kind). If it is not declared, its readiness is not checked and a warning is logged asking you to add the resource type to `additionalResourceTypes.yaml`.
 
 If you are running in-cluster, you should separately grant the pod running the Kubernetes Resource Validator permissions to read/list these additional resource types (see [RBAC](https://kubernetes.io/docs/reference/access-authn-authz/rbac/)).
+
+## Using as a Go Dependency
+This project can be consumed as a `go` module dependency. Requires the Go version declared in [`go.mod`](../go.mod).
+
+Add it to your application:
+```sh
+go get github.com/SAP/k8s-resource-validator@latest
+```
+
+Then import the packages you need, for example:
+```go
+package main
+
+import (
+	"context"
+	"os"
+	stdlog "log"
+
+	"github.com/go-logr/logr"
+	"github.com/go-logr/stdr"
+	"github.com/spf13/afero"
+
+	"github.com/SAP/k8s-resource-validator/pkg/common"
+	"github.com/SAP/k8s-resource-validator/pkg/validation"
+	"github.com/SAP/k8s-resource-validator/pkg/validators/freshness"
+	"github.com/SAP/k8s-resource-validator/pkg/validators/readiness"
+)
+
+func main() {
+	ctx := context.Background()
+	ctx = logr.NewContext(ctx, stdr.New(stdlog.New(os.Stderr, "", stdlog.LstdFlags)))
+	ctx = context.WithValue(ctx, common.FileSystemContextKey, afero.NewOsFs())
+
+	validationInstance, err := validation.NewValidation(ctx)
+	if err != nil {
+		panic(err)
+	}
+
+	var validators []common.Validator
+
+	readinessValidator, err := readiness.NewReadinessValidator(ctx, "/config/", false)
+	if err == nil {
+		validators = append(validators, readinessValidator)
+	}
+
+	freshnessValidator, err := freshness.NewFreshnessValidator(ctx, 24*28)
+	if err == nil {
+		validators = append(validators, freshnessValidator)
+	}
+
+	violations, err := validationInstance.Validate(validators)
+	if err != nil {
+		stdlog.Println(err)
+	}
+
+	if err := validation.LogViolations(ctx, violations, 0); err != nil {
+		stdlog.Println(err)
+	}
+}
+```
+
+The packages intended for consumers are:
+* [`pkg/validation`](../pkg/validation/) - creates the validation, fetches resources and logs violations
+* [`pkg/validators/...`](../pkg/validators/) - built-in validators (see [Built-In Validators](#built-in-validators))
+* [`pkg/common`](../pkg/common/) - the `Validator` interface and shared types, for implementing [custom validators](#custom-validators)
+
+The `ctx` passed to the constructors must contain a `logr.Logger` (see [Logging](#logging)) and an `afero.Fs` under `common.FileSystemContextKey`.
+
+The [sample CLI](../cmd/k8s-resource-validator/) demonstrates this usage.
 
 ## Running the Application
 This repo is a `go` library that is meant to be imported by other `go` applications.
 
-As a convenience, this repo includes a `cmd/sample.go` file that can be compiled and executed as a standalone application for development and evaluations purposes.
+As a convenience, this repo includes a sample CLI that can be compiled and executed as a standalone application for development and evaluation purposes.
 
 ### Running in Kubernetes
 If you would like to run your resource validator from within a Kubernetes cluster, you must follow these steps:
@@ -142,12 +276,17 @@ However, if you wish to run the Kubernetes Resource Validator from a CI environm
 * Set the value of the `KUBECONFIG` environment variable to point to the location of your cluster's `kubeconfig` file.
   
   If the above fails, the Kubernetes Resource Validator will attempt to connect to a cluster based on the `config` file in your homedir's `.kube` directory.
-* Set the value of the `CONFIG_DIR` environment variable to point to the location where your configuration files reside (`config.yaml`, `allowlist.yaml`, `readinesslist.yaml`, etc.)
-
-Place the `allowlist.yaml` and `readinesslist.yaml` files in some directory (e.g. `/home/config`) and run the validator application with environment variable `CONFIG_DIR` set to that directory:
+* Set the value of the `CONFIG_DIR` environment variable to the directory where your configuration files reside (`config.yaml`, `allowlist.yaml`, `readinesslist.yaml`, etc.). For example, with the files in `/home/config`:
   ```sh
   CONFIG_DIR=/home/config ./bin/k8s-resource-validator
   ```
+
+The CLI supports `--output text|json` (or `-o text|json`) to select its log format. Text is the default; JSON output is one object per line and is written to standard error. The `--verbosity` option overrides `logging.verbosity` from `config.yaml`:
+```sh
+./bin/k8s-resource-validator --output json --verbosity 1
+```
+
+See [CLI.md](CLI.md) for all flags, the output format, verbosity levels, and exit codes.
 
 ## Building this Project
 ```sh

@@ -17,17 +17,17 @@ var (
 	// excessiveCapabilities lists Linux capabilities (without the CAP_ prefix, as Kubernetes omits it)
 	// that are considered dangerous and should not be added to containers.
 	excessiveCapabilities = []string{
-		"SYS_ADMIN",   // broad system administration; nearly equivalent to root
-		"NET_ADMIN",   // full network configuration (interfaces, routing, firewall)
-		"SYS_PTRACE",  // trace/inspect arbitrary processes
-		"SYS_MODULE",  // load/unload kernel modules
-		"DAC_OVERRIDE", // bypass file permission checks
+		"SYS_ADMIN",       // broad system administration; nearly equivalent to root
+		"NET_ADMIN",       // full network configuration (interfaces, routing, firewall)
+		"SYS_PTRACE",      // trace/inspect arbitrary processes
+		"SYS_MODULE",      // load/unload kernel modules
+		"DAC_OVERRIDE",    // bypass file permission checks
 		"DAC_READ_SEARCH", // bypass file read-permission checks
-		"SYS_RAWIO",   // raw I/O port and memory access
-		"SETUID",      // change UID, allowing privilege escalation
-		"SETGID",      // change GID, allowing privilege escalation
-		"SYS_TIME",    // set system clock; allows timestamp manipulation
-		"SYS_BOOT",    // reboot or load new kernel; allows node disruption
+		"SYS_RAWIO",       // raw I/O port and memory access
+		"SETUID",          // change UID, allowing privilege escalation
+		"SETGID",          // change GID, allowing privilege escalation
+		"SYS_TIME",        // set system clock; allows timestamp manipulation
+		"SYS_BOOT",        // reboot or load new kernel; allows node disruption
 	}
 	errPodResource             = errors.New("object is not type pod")
 	errUnstructuredPodResource = errors.New("unstructured pod resource is nil")
@@ -40,7 +40,7 @@ const (
 
 func NewPrivilegedPodsValidator(ctx context.Context) (common.Validator, error) {
 	response := PrivilegedPodsValidator{ctx: ctx}
-	
+
 	var err error
 	response.logger, err = logr.FromContext(ctx)
 	if err != nil {
@@ -67,12 +67,18 @@ func (v *PrivilegedPodsValidator) GetName() string {
 	the return error is non-nil if another type of error was encountered
 */
 func (v *PrivilegedPodsValidator) Validate(resources []unstructured.Unstructured) ([]common.Violation, error) {
+	detailed, err := v.ValidateDetailed(resources)
+	return common.LegacyViolations(detailed), err
+}
+
+func (v *PrivilegedPodsValidator) ValidateDetailed(resources []unstructured.Unstructured) ([]common.DetailedViolation, error) {
 	pods := common.GetPods(resources)
-	var violations []common.Violation
+	var violations []common.DetailedViolation
 	for _, pod := range pods {
 		namespace, name := pod.GetNamespace(), pod.GetName()
-		if common.IsExempt(pod) {
-			v.logger.Info(fmt.Sprintf("pod exempted from privileged-pods validation: %s/%s", namespace, name))
+		if rule, exempt := common.FindExemption(pod, ValidatorName); exempt {
+			common.LogSystem(v.logger, common.VerbositySkipped, "is exempt",
+				append(common.ResourceFields(pod.GetKind(), name, namespace), "exemption", rule.Name)...)
 			continue
 		}
 
@@ -80,7 +86,8 @@ func (v *PrivilegedPodsValidator) Validate(resources []unstructured.Unstructured
 			return p.GetName() == pod.GetName() && p.GetNamespace() == pod.GetNamespace() && p.GetKind() == pod.GetKind()
 		})
 		if idx >= 0 {
-			v.logger.V(2).Info(fmt.Sprintf("is exempt: %s/%s", namespace, name))
+			common.LogSystem(v.logger, common.VerbositySkipped, "is exempt",
+				common.ResourceFields(pod.GetKind(), name, namespace)...)
 			continue
 		}
 
@@ -97,14 +104,14 @@ func (v *PrivilegedPodsValidator) SetPreApprovedPods(pods []unstructured.Unstruc
 	v.preApprovedPods = pods
 }
 
-func (v *PrivilegedPodsValidator) handlePrivilegedPod(p unstructured.Unstructured, violations []common.Violation, namespace, name string) ([]common.Violation, error) {
+func (v *PrivilegedPodsValidator) handlePrivilegedPod(p unstructured.Unstructured, violations []common.DetailedViolation, namespace, name string) ([]common.DetailedViolation, error) {
 	privilegedPodMsg, err := isPrivilegedPod(p)
 	if err != nil {
 		return nil, err
 	}
 
 	if privilegedPodMsg != "" {
-		violation := common.NewViolation(p, "found privileged pod", 1, ValidatorName)
+		violation := common.NewDetailedViolation(p, "found privileged pod", 1, ValidatorName)
 		violations = append(violations, violation)
 	}
 	return violations, nil
@@ -135,9 +142,10 @@ func createPodFromUnstructuredResource(podResource interface{}, pod *v1.Pod) err
 	return err
 }
 
-// ConvertResourceToObj function converts the unstructured object to the wanted object interface type
+// ConvertResourceToObj function converts the unstructured object to the wanted object interface type.
+// Unknown fields are ignored, since clusters may be newer than the vendored k8s API types.
 func ConvertResourceToObj(resource unstructured.Unstructured, obj interface{}) error {
-	err := runtime.DefaultUnstructuredConverter.FromUnstructuredWithValidation(resource.Object, obj, true)
+	err := runtime.DefaultUnstructuredConverter.FromUnstructuredWithValidation(resource.Object, obj, false)
 	return err
 }
 

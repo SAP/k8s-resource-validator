@@ -3,6 +3,7 @@ package validation
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -22,6 +23,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	testclient "k8s.io/client-go/dynamic/fake"
 	k8sfake "k8s.io/client-go/kubernetes/fake"
+	k8stesting "k8s.io/client-go/testing"
 )
 
 var (
@@ -32,6 +34,21 @@ var (
 	logger          logr.Logger
 	logBuffer       bytes.Buffer
 )
+
+type detailedTestValidator struct{}
+
+func (detailedTestValidator) GetName() string { return "detailed-test" }
+
+func (detailedTestValidator) Validate([]unstructured.Unstructured) ([]common.Violation, error) {
+	return []common.Violation{{Message: "legacy", ValidatorName: "detailed-test"}}, nil
+}
+
+func (detailedTestValidator) ValidateDetailed([]unstructured.Unstructured) ([]common.DetailedViolation, error) {
+	return []common.DetailedViolation{{
+		Violation: common.Violation{Message: "detailed", ValidatorName: "detailed-test"},
+		Details:   []common.Detail{{Key: "detail", Values: []string{"value"}}},
+	}}, nil
+}
 
 func TestResourceValidator(t *testing.T) {
 	RegisterFailHandler(Fail)
@@ -81,6 +98,26 @@ var _ = Describe("k8s-resource-validator tests", func() {
 		Expect(err).To(Succeed())
 
 		Expect(len(violations)).To(Equal(0))
+	})
+
+	It("reports resource list failures while continuing validation", func() {
+		dynamicClient := testclient.NewSimpleDynamicClient(scheme)
+		dynamicClient.PrependReactor("list", "pods", func(k8stesting.Action) (bool, runtime.Object, error) {
+			return true, nil, errors.New("permission denied")
+		})
+		client := &K8SProvider{
+			Dynamic:   dynamicClient,
+			ClientSet: k8sfake.NewSimpleClientset(),
+		}
+
+		validationInstance, err := NewValidation(ctx)
+		Expect(err).To(Succeed())
+		validationInstance.SetClient(client)
+
+		violations, err := validationInstance.Validate(nil)
+		Expect(err).To(HaveOccurred())
+		Expect(err.Error()).To(ContainSubstring("failed to list pods"))
+		Expect(violations).To(BeEmpty())
 	})
 
 	It("validate with fake validator", func() {
@@ -138,7 +175,8 @@ var _ = Describe("k8s-resource-validator tests", func() {
 		violations := []common.Violation{errorViolation, infoViolation}
 
 		logLengthBefore := len(logBuffer.String())
-		err := LogViolations(ctx, violations, 0)
+		var legacyLog func(context.Context, []common.Violation, int) error = LogViolations
+		err := legacyLog(ctx, violations, 0)
 		Expect(err).To(Succeed())
 
 		out := logBuffer.String()[logLengthBefore:]
@@ -149,6 +187,58 @@ var _ = Describe("k8s-resource-validator tests", func() {
 		Expect(out).To(ContainSubstring(message))
 		Expect(out).To(ContainSubstring(validatorName))
 		Expect(out).To(ContainSubstring(resourceName))
+	})
+
+	It("keeps the legacy validation API and exposes detailed results separately", func() {
+		instance := Validation{PreValidated: true, logger: logr.Discard()}
+		validator := detailedTestValidator{}
+
+		detailed, err := instance.ValidateDetailed([]common.Validator{validator})
+		Expect(err).To(Succeed())
+		Expect(detailed).To(HaveLen(1))
+		Expect(detailed[0].Details).To(Equal([]common.Detail{{Key: "detail", Values: []string{"value"}}}))
+
+		legacy, err := instance.Validate([]common.Validator{validator})
+		Expect(err).To(Succeed())
+		Expect(legacy).To(HaveLen(1))
+		Expect(legacy[0].Message).To(Equal("detailed"))
+	})
+
+	It("writes violations to log in structured format", func() {
+		resource := &unstructured.Unstructured{}
+		resource.SetAPIVersion("v1")
+		resource.SetKind(common.KIND_POD)
+		resource.SetName("res-name")
+		resource.SetNamespace("res-namespace")
+		errorViolation := common.Violation{Message: "details-text", ValidatorName: "val-name", Resource: resource, Level: 0}
+		infoViolation := common.Violation{Message: "details-text", ValidatorName: "val-name", Resource: resource, Level: 1}
+
+		logLengthBefore := len(logBuffer.String())
+		err := LogDetailedViolations(ctx, []common.DetailedViolation{
+			{Violation: errorViolation},
+			{Violation: infoViolation},
+		}, 0, WithFormat(FormatStructured))
+		Expect(err).To(Succeed())
+
+		out := logBuffer.String()[logLengthBefore:]
+		Expect(out).NotTo(ContainSubstring("deprecated"))
+		Expect(out).To(ContainSubstring("severity error"))
+		Expect(out).To(ContainSubstring("severity info"))
+		Expect(out).To(ContainSubstring("verbosity 1"))
+		Expect(out).To(ContainSubstring("component k8s-resource-validator"))
+		Expect(out).To(ContainSubstring("kind Pod"))
+		Expect(out).To(ContainSubstring("name res-name"))
+		Expect(out).To(ContainSubstring("namespace res-namespace"))
+		Expect(out).To(ContainSubstring("validator val-name"))
+		Expect(out).To(ContainSubstring("details details-text"))
+	})
+
+	It("keeps the deprecated legacy logging API output compatible", func() {
+		logLengthBefore := len(logBuffer.String())
+		Expect(LogViolations(ctx, nil, 0)).To(Succeed())
+		out := logBuffer.String()[logLengthBefore:]
+		Expect(out).To(ContainSubstring("all resources are valid"))
+		Expect(out).NotTo(ContainSubstring("deprecated"))
 	})
 
 	It("write to log with no violations", func() {
@@ -310,7 +400,77 @@ var _ = Describe("k8s-resource-validator tests", func() {
 		Expect(validation.AbortValidationConfigMapNamespace).To(Equal(a))
 		Expect(validation.AbortValidationConfigMapName).To(Equal(b))
 		Expect(validation.AbortValidationConfigMapField).To(Equal(c))
-		Expect(common.ExemptPodLabelName).To(Equal(d))
-		Expect(common.ExemptPodLabelValue).To(Equal(e))
+		Expect(validation.legacyExemption.Labels).To(Equal(map[string]string{d: e}))
+	})
+
+	Describe("exemptions file", func() {
+		AfterEach(func() {
+			common.ExemptionRules = nil
+		})
+
+		writeFile := func(name, content string) {
+			_ = appFs.MkdirAll(configDirectory, 0755)
+			_ = afero.WriteFile(appFs, filepath.Join(configDirectory, name), []byte(content), 0644)
+		}
+
+		It("loads rules", func() {
+			writeFile(exemptionsFileName, "- name: gardener\n  labels:\n    managed-by: gardener\n  namespaces: [garden]\n  validators: [\"built-in:freshness\"]\n")
+			_, err := NewValidation(ctx)
+			Expect(err).To(Succeed())
+			Expect(common.ExemptionRules).To(Equal([]common.ExemptionRule{{
+				Name: "gardener", Labels: map[string]string{"managed-by": "gardener"},
+				Namespaces: []string{"garden"}, Validators: []string{"built-in:freshness"},
+			}}))
+		})
+
+		It("has no rules when the file is missing", func() {
+			_, err := NewValidation(ctx)
+			Expect(err).To(Succeed())
+			Expect(common.ExemptionRules).To(BeEmpty())
+		})
+
+		It("fails on unknown fields", func() {
+			writeFile(exemptionsFileName, "- name: x\n  labels: {a: b}\n  validator: [\"built-in:freshness\"]\n")
+			_, err := NewValidation(ctx)
+			Expect(err).To(HaveOccurred())
+		})
+
+		It("fails on rules without selectors", func() {
+			writeFile(exemptionsFileName, "- name: x\n")
+			_, err := NewValidation(ctx)
+			Expect(err).To(HaveOccurred())
+		})
+
+		It("fails on duplicate names", func() {
+			writeFile(exemptionsFileName, "- name: x\n  labels: {a: b}\n- name: x\n  labels: {c: d}\n")
+			_, err := NewValidation(ctx)
+			Expect(err).To(HaveOccurred())
+		})
+
+		It("uses the deprecated config.yaml field only when there is no exemptions file", func() {
+			writeFile(configFileName, "exempt:\n  labelName: \"l\"\n  labelValue: \"v\"\n")
+			_, err := NewValidation(ctx)
+			Expect(err).To(Succeed())
+			Expect(common.ExemptionRules).To(HaveLen(1))
+			Expect(common.ExemptionRules[0].Name).To(Equal(common.LegacyExemptionRuleName))
+
+			writeFile(exemptionsFileName, "- name: new\n  labels: {a: b}\n")
+			_, err = NewValidation(ctx)
+			Expect(err).To(Succeed())
+			Expect(common.ExemptionRules).To(HaveLen(1))
+			Expect(common.ExemptionRules[0].Name).To(Equal("new"))
+		})
+	})
+
+	It("resolves config directory: CONFIG_DIR, then /config/, then pwd", func() {
+		_ = appFs.MkdirAll(defaultConfigDirectory, 0755)
+
+		Expect(ResolveConfigDirectory(appFs, "readinesslist.yaml")).To(Equal("."))
+
+		_ = afero.WriteFile(appFs, filepath.Join(defaultConfigDirectory, "readinesslist.yaml"), []byte("[]"), 0644)
+		Expect(ResolveConfigDirectory(appFs, "readinesslist.yaml")).To(Equal(defaultConfigDirectory))
+
+		os.Setenv("CONFIG_DIR", "/custom/")
+		Expect(ResolveConfigDirectory(appFs, "readinesslist.yaml")).To(Equal("/custom/"))
 	})
 })

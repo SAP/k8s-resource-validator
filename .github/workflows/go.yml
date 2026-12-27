@@ -22,7 +22,7 @@ jobs:
         go-version-file: go.mod
 
     - name: Build
-      run: go build -v ./cmd/sample.go
+      run: go build -v ./cmd/k8s-resource-validator
 
     - name: Test
       run: go test -v ./pkg/... -coverprofile cover.out

@@ -1,9 +1,11 @@
 package validation
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -28,6 +30,7 @@ import (
 const (
 	additionalResourceTypesFile = "additionalResourceTypes.yaml"
 	configFileName              = "config.yaml"
+	exemptionsFileName          = "exemptions.yaml"
 	defaultConfigDirectory      = "/config/"
 )
 
@@ -42,14 +45,26 @@ type Validation struct {
 	appFs                             afero.Fs
 	logger                            logr.Logger
 	PreValidated                      bool
+	clusterInfo                       ClusterInfo
+	fetchErr                          error
+	fetchedKinds                      map[string]bool
+	legacyExemption                   *common.ExemptionRule
 }
 
 func NewValidation(ctx context.Context) (*Validation, error) {
 	response := Validation{}
 	response.ctx = ctx
 	response.appFs = ctx.Value(common.FileSystemContextKey).(afero.Fs)
+	logger, err := logr.FromContext(ctx)
+	if err != nil {
+		return nil, err
+	}
+	response.logger = logger
 
 	response.loadConfiguration()
+	if err := response.loadExemptions(); err != nil {
+		return nil, err
+	}
 
 	response.PreValidated = false
 
@@ -78,6 +93,11 @@ func (v *Validation) SetClient(client *K8SProvider) {
 	v.Client = client
 }
 
+// GetClusterInfo returns the cluster metadata discovered when the client was created.
+func (v *Validation) GetClusterInfo() ClusterInfo {
+	return v.clusterInfo
+}
+
 func (v *Validation) SetAbortFunc(abortFunc common.AbortFunc) {
 	v.abortFunc = abortFunc
 }
@@ -86,30 +106,29 @@ func (v *Validation) preValidate() (bool, error) {
 	if !v.PreValidated {
 		if v.Client == nil {
 			var err error
-			v.Client, err = getClient()
+			v.Client, v.clusterInfo, err = getClient()
 			if err != nil {
-				v.logger.Error(err, "unable to create client")
+				common.LogSystemError(v.logger, err, "unable to create client")
 				return false, err
 			}
 		}
 
-		configDir := resolveConfigDirectory()
-
-		additionalResourceTypes, err := v.readAdditionalResourceTypes(configDir)
+		additionalResourceTypes, err := v.readAdditionalResourceTypes(ResolveConfigDirectory(v.appFs, additionalResourceTypesFile))
 		if err != nil {
 			return false, err
 		}
 
-		v.Resources = fetchResources(v.ctx, *v.Client, additionalResourceTypes)
+		// Continue validating resources that could be fetched, but report incomplete fetches.
+		v.Resources, v.fetchedKinds, v.fetchErr = fetchResources(v.ctx, *v.Client, additionalResourceTypes)
 
 		if v.abortFunc == nil {
 			shouldAbort, abortMessage, err := v.shouldAbortValidation(v.ctx, *v.Client)
 			if err != nil {
-				v.logger.Error(err, "error determining whether should abort the validation")
+				common.LogSystemError(v.logger, err, "error determining whether should abort the validation")
 				return true, err
 			}
 
-			v.logger.V(2).Info(abortMessage)
+			common.LogSystem(v.logger, common.VerbositySkipped, abortMessage)
 			if shouldAbort {
 				return true, nil
 			}
@@ -127,18 +146,27 @@ func (v *Validation) preValidate() (bool, error) {
 returns a slice of violations (empty if no violations are found)
 */
 func (v *Validation) Validate(validators []common.Validator) ([]common.Violation, error) {
+	violations, err := v.ValidateDetailed(validators)
+	return common.LegacyViolations(violations), err
+}
+
+// ValidateDetailed returns violations with structured details and suggestions where available.
+func (v *Validation) ValidateDetailed(validators []common.Validator) ([]common.DetailedViolation, error) {
 	var cumulativeErr error
-	var violations []common.Violation
+	var violations []common.DetailedViolation
 
 	aborted, err := v.preValidate()
 	if err != nil {
 		cumulativeErr = errors.Join(cumulativeErr, err)
 		return violations, cumulativeErr
 	}
+	cumulativeErr = v.fetchErr
 
 	if aborted {
-		return violations, nil
+		return violations, cumulativeErr
 	}
+
+	v.warnAboutUnknownExemptionValidators(validators)
 
 	for _, validator := range validators {
 		func() {
@@ -147,20 +175,35 @@ func (v *Validation) Validate(validators []common.Validator) ([]common.Violation
 				if r := recover(); r != nil {
 					panicErr := fmt.Errorf("validator %s panicked: %v", name, r)
 					cumulativeErr = errors.Join(cumulativeErr, panicErr)
-					v.logger.Error(panicErr, name)
+					common.LogSystemError(v.logger, panicErr, "validator panicked", "validator", name)
 				}
 			}()
 			name = validator.GetName()
-			newViolations, err := validator.Validate(v.Resources)
+			if aware, ok := validator.(common.FetchedKindsAware); ok {
+				aware.SetFetchedKinds(v.fetchedKinds)
+			}
+			var newViolations []common.DetailedViolation
+			var err error
+			if detailedValidator, ok := validator.(common.DetailedValidator); ok {
+				newViolations, err = detailedValidator.ValidateDetailed(v.Resources)
+			} else {
+				var legacyViolations []common.Violation
+				legacyViolations, err = validator.Validate(v.Resources)
+				for _, violation := range legacyViolations {
+					newViolations = append(newViolations, common.DetailedViolation{Violation: violation})
+				}
+			}
 			if err != nil {
 				cumulativeErr = errors.Join(cumulativeErr, err)
-				v.logger.Error(err, name)
+				common.LogSystemError(v.logger, err, "validator failed", "validator", name)
 			}
 			if len(newViolations) > 0 {
 				violations = append(violations, newViolations...)
 			}
 		}()
 	}
+
+	resolveSuggestedResourceTypes(v.Client, violations)
 
 	return violations, cumulativeErr
 }
@@ -173,15 +216,18 @@ func (v *Validation) readAdditionalResourceTypes(dir string) ([]schema.GroupVers
 	content, err := afero.ReadFile(v.appFs, additionalResourceTypesFullPath)
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
-			v.logger.V(0).Info("couldn't find additional resource types file", additionalResourceTypesFullPath)
+			common.LogSystem(v.logger, common.VerbositySkipped, "couldn't find additional resource types file",
+				"path", additionalResourceTypesFullPath)
 			return nil, nil
 		}
-		v.logger.Error(err, "couldn't read additional resource types file")
+		common.LogSystemError(v.logger, err, "couldn't read additional resource types file",
+			"path", additionalResourceTypesFullPath)
 		return nil, err
 	} else {
 		err := yaml.Unmarshal(content, &additionalResourceTypes)
 		if err != nil {
-			v.logger.Error(err, "couldn't parse additional resource types file")
+			common.LogSystemError(v.logger, err, "couldn't parse additional resource types file",
+				"path", additionalResourceTypesFullPath)
 			return nil, err
 		}
 	}
@@ -189,13 +235,21 @@ func (v *Validation) readAdditionalResourceTypes(dir string) ([]schema.GroupVers
 	return additionalResourceTypes, nil
 }
 
-func resolveConfigDirectory() string {
-	result := defaultConfigDirectory
+/*
+ResolveConfigDirectory returns the directory in which fileName is expected to be located.
+
+If the CONFIG_DIR environment variable is set, it is used.
+Otherwise, /config/ is used if fileName exists there, and the current directory is used if not.
+*/
+func ResolveConfigDirectory(appFs afero.Fs, fileName string) string {
 	configDirectoryOverride := os.Getenv("CONFIG_DIR")
 	if configDirectoryOverride != "" {
-		result = configDirectoryOverride
+		return configDirectoryOverride
 	}
-	return result
+	if exists, _ := afero.Exists(appFs, filepath.Join(defaultConfigDirectory, fileName)); exists {
+		return defaultConfigDirectory
+	}
+	return "."
 }
 
 /*
@@ -232,21 +286,99 @@ func (v *Validation) shouldAbortValidation(ctx context.Context, client K8SProvid
 	return false, message, nil
 }
 
+/*
+loadExemptions sets common.ExemptionRules from exemptions.yaml.
+
+The deprecated exempt field of config.yaml is only used if exemptions.yaml does not exist.
+A missing file means there are no exemptions. A malformed file is an error.
+*/
+func (v *Validation) loadExemptions() error {
+	common.ExemptionRules = nil
+
+	path := filepath.Join(ResolveConfigDirectory(v.appFs, exemptionsFileName), exemptionsFileName)
+	content, err := afero.ReadFile(v.appFs, path)
+	fileExists := err == nil
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		common.LogSystemError(v.logger, err, "couldn't read exemptions file", "path", path)
+		return err
+	}
+
+	if v.legacyExemption != nil {
+		if fileExists {
+			common.LogSystem(v.logger, common.VerbositySkipped,
+				"ignoring deprecated exempt field in "+configFileName+" because "+exemptionsFileName+" exists",
+				"path", path)
+		} else {
+			common.LogSystem(v.logger, common.VerbositySkipped,
+				"the exempt field in "+configFileName+" is deprecated; move it to "+exemptionsFileName+
+					" and restrict it to specific namespaces and validators")
+			common.ExemptionRules = []common.ExemptionRule{*v.legacyExemption}
+		}
+	}
+
+	if !fileExists {
+		if v.legacyExemption == nil {
+			common.LogSystem(v.logger, common.VerbositySkipped, "couldn't find exemptions file", "path", path)
+		}
+		return nil
+	}
+
+	var rules []common.ExemptionRule
+	decoder := yaml.NewDecoder(bytes.NewReader(content))
+	decoder.KnownFields(true)
+	if err := decoder.Decode(&rules); err != nil && !errors.Is(err, io.EOF) {
+		common.LogSystemError(v.logger, err, "couldn't parse exemptions file", "path", path)
+		return err
+	}
+	seen := map[string]bool{}
+	for _, rule := range rules {
+		if err := rule.Validate(); err != nil {
+			common.LogSystemError(v.logger, err, "invalid exemptions file", "path", path)
+			return err
+		}
+		if seen[rule.Name] {
+			err := fmt.Errorf("duplicate exemption rule name %q", rule.Name)
+			common.LogSystemError(v.logger, err, "invalid exemptions file", "path", path)
+			return err
+		}
+		seen[rule.Name] = true
+	}
+	common.ExemptionRules = rules
+	return nil
+}
+
+// warnAboutUnknownExemptionValidators logs exemption rules that refer to validators that are not being run,
+// which usually indicates a typo.
+func (v *Validation) warnAboutUnknownExemptionValidators(validators []common.Validator) {
+	running := map[string]bool{}
+	for _, validator := range validators {
+		running[validator.GetName()] = true
+	}
+	for _, rule := range common.ExemptionRules {
+		for _, name := range rule.Validators {
+			if !running[name] {
+				common.LogSystem(v.logger, common.VerbositySkipped, "exemption rule refers to a validator that is not being run",
+					"exemption", rule.Name, "validator", name)
+			}
+		}
+	}
+}
+
 func (v *Validation) loadConfiguration() {
 	k := koanf.New(".")
 
-	content, err := afero.ReadFile(v.appFs, filepath.Join(resolveConfigDirectory(), configFileName))
+	content, err := afero.ReadFile(v.appFs, filepath.Join(ResolveConfigDirectory(v.appFs, configFileName), configFileName))
 	if err != nil {
 		return
 	}
 	k.Load(rawbytes.Provider(content), koanfYaml.Parser())
 
+	v.legacyExemption = nil
 	if k.String("exempt.labelName") != "" {
-		common.ExemptPodLabelName = k.String("exempt.labelName")
-	}
-
-	if k.String("exempt.labelValue") != "" {
-		common.ExemptPodLabelValue = k.String("exempt.labelValue")
+		v.legacyExemption = &common.ExemptionRule{
+			Name:   common.LegacyExemptionRuleName,
+			Labels: map[string]string{k.String("exempt.labelName"): k.String("exempt.labelValue")},
+		}
 	}
 
 	if k.String("abort.configMapName") != "" {
