@@ -43,6 +43,12 @@ var _ = Describe("Utils", func() {
 			ctx = context.WithValue(ctx, FileSystemContextKey, appFs)
 		})
 
+		It("keeps the original positional Violation literal shape", func() {
+			violation := Violation{"message", nil, 1, "validator"}
+			Expect(violation.Message).To(Equal("message"))
+			Expect(violation.ValidatorName).To(Equal("validator"))
+		})
+
 		It("resource is exempt", func() {
 			ExemptPodLabelName = "label1"
 			ExemptPodLabelValue = "exempt"
@@ -62,7 +68,8 @@ var _ = Describe("Utils", func() {
 
 			resource.SetLabels(labels)
 
-			Expect(IsExempt(resource, "built-in:test")).To(BeTrue())
+			Expect(IsExempt(resource)).To(BeTrue())
+			Expect(IsExemptForValidator(resource, "built-in:test")).To(BeTrue())
 		})
 
 		It("resource is not exempt when label does not match", func() {
@@ -79,7 +86,8 @@ var _ = Describe("Utils", func() {
 				},
 			}
 
-			Expect(IsExempt(resource, "built-in:test")).To(BeFalse())
+			Expect(IsExempt(resource)).To(BeFalse())
+			Expect(IsExemptForValidator(resource, "built-in:test")).To(BeFalse())
 		})
 
 		It("resource is not exempt when ExemptPodLabelName is empty (default, opt-in disabled)", func() {
@@ -102,7 +110,8 @@ var _ = Describe("Utils", func() {
 			}
 			resource.SetLabels(labels)
 
-			Expect(IsExempt(resource, "built-in:test")).To(BeFalse())
+			Expect(IsExempt(resource)).To(BeFalse())
+			Expect(IsExemptForValidator(resource, "built-in:test")).To(BeFalse())
 		})
 
 		Describe("exemption rules", func() {
@@ -123,25 +132,25 @@ var _ = Describe("Utils", func() {
 
 			It("matches only the listed validators", func() {
 				ExemptionRules = []ExemptionRule{{Name: "g", Labels: map[string]string{"managed-by": "gardener"}, Validators: []string{"built-in:freshness"}}}
-				Expect(IsExempt(pod, "built-in:freshness")).To(BeTrue())
-				Expect(IsExempt(pod, "built-in:privileged-pods")).To(BeFalse())
+				Expect(IsExemptForValidator(pod, "built-in:freshness")).To(BeTrue())
+				Expect(IsExemptForValidator(pod, "built-in:privileged-pods")).To(BeFalse())
 			})
 
 			It("applies to all validators when none are listed", func() {
 				ExemptionRules = []ExemptionRule{{Name: "g", Labels: map[string]string{"managed-by": "gardener"}}}
-				Expect(IsExempt(pod, "built-in:privileged-pods")).To(BeTrue())
+				Expect(IsExemptForValidator(pod, "built-in:privileged-pods")).To(BeTrue())
 			})
 
 			It("requires the namespace to match as well as the labels", func() {
 				ExemptionRules = []ExemptionRule{{Name: "g", Labels: map[string]string{"managed-by": "gardener"}, Namespaces: []string{"garden"}}}
-				Expect(IsExempt(pod, "built-in:freshness")).To(BeFalse())
+				Expect(IsExemptForValidator(pod, "built-in:freshness")).To(BeFalse())
 				pod.SetNamespace("garden")
-				Expect(IsExempt(pod, "built-in:freshness")).To(BeTrue())
+				Expect(IsExemptForValidator(pod, "built-in:freshness")).To(BeTrue())
 			})
 
 			It("requires all labels to match", func() {
 				ExemptionRules = []ExemptionRule{{Name: "g", Labels: map[string]string{"managed-by": "gardener", "other": "x"}}}
-				Expect(IsExempt(pod, "built-in:freshness")).To(BeFalse())
+				Expect(IsExemptForValidator(pod, "built-in:freshness")).To(BeFalse())
 			})
 
 			It("uses any matching rule", func() {

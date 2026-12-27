@@ -80,8 +80,20 @@ func FindExemption(resource unstructured.Unstructured, validatorName string) (Ex
 	return ExemptionRule{}, false
 }
 
-// IsExempt returns true if the resource is exempt from the named validator.
-func IsExempt(resource unstructured.Unstructured, validatorName string) bool {
+// IsExemptForValidator returns true if the resource is exempt from the named validator.
+func IsExemptForValidator(resource unstructured.Unstructured, validatorName string) bool {
 	_, exempt := FindExemption(resource, validatorName)
 	return exempt
+}
+
+// IsExempt reports whether the resource matches the deprecated global exemption label.
+//
+// Deprecated: use IsExemptForValidator or FindExemption to apply validator-specific exemption rules.
+func IsExempt(resource unstructured.Unstructured) bool {
+	if ExemptPodLabelName == "" {
+		return false
+	}
+	return (ExemptionRule{
+		Labels: map[string]string{ExemptPodLabelName: ExemptPodLabelValue},
+	}).matches(resource)
 }

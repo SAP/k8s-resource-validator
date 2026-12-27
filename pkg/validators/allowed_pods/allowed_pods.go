@@ -59,6 +59,11 @@ func (v *AllowedPodsValidator) GetName() string {
 }
 
 func (v *AllowedPodsValidator) Validate(resources []unstructured.Unstructured) ([]common.Violation, error) {
+	violations, err := v.ValidateDetailed(resources)
+	return common.LegacyViolations(violations), err
+}
+
+func (v *AllowedPodsValidator) ValidateDetailed(resources []unstructured.Unstructured) ([]common.DetailedViolation, error) {
 	pods := common.GetPods(resources)
 	rawAllowlist, err := v.readAllowlist(v.configDir)
 	if err != nil {
@@ -67,7 +72,7 @@ func (v *AllowedPodsValidator) Validate(resources []unstructured.Unstructured) (
 
 	allowlist := allowListToUnstructured(rawAllowlist)
 
-	var violations []common.Violation
+	var violations []common.DetailedViolation
 	for _, pod := range pods {
 		namespace, name := pod.GetNamespace(), pod.GetName()
 		if rule, exempt := common.FindExemption(pod, ValidatorName); exempt {
@@ -217,8 +222,8 @@ func unresolvedOwnerIssue(allResources []unstructured.Unstructured, item unstruc
 	return fmt.Sprintf("%s %s/%s references %s %s: %s", item.GetKind(), item.GetNamespace(), item.GetName(), ref.Kind, ref.Name, reason)
 }
 
-func buildViolation(pod unstructured.Unstructured, result allowlistResult) common.Violation {
-	violation := common.NewViolation(pod, "NOT found in allowlist", 1, ValidatorName)
+func buildViolation(pod unstructured.Unstructured, result allowlistResult) common.DetailedViolation {
+	violation := common.NewDetailedViolation(pod, "NOT found in allowlist", 1, ValidatorName)
 	if len(result.issues) > 0 {
 		violation.Details = append(violation.Details,
 			common.Detail{Key: common.DetailIssue, Values: result.issues, Validator: ValidatorName, Inline: true})

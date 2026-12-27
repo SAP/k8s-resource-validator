@@ -57,7 +57,12 @@ func (v *ReadinessValidator) SetFetchedKinds(kinds map[string]bool) {
 
 // validates all the resources from readinesslist are ready
 func (v *ReadinessValidator) Validate(resources []unstructured.Unstructured) ([]common.Violation, error) {
-	var violations []common.Violation
+	detailed, err := v.ValidateDetailed(resources)
+	return common.LegacyViolations(detailed), err
+}
+
+func (v *ReadinessValidator) ValidateDetailed(resources []unstructured.Unstructured) ([]common.DetailedViolation, error) {
+	var violations []common.DetailedViolation
 	var readinesslist []ReadinesslistItem
 	readinesslist, err := v.readReadinesslist(v.configDir)
 	if err != nil {
@@ -79,7 +84,7 @@ func (v *ReadinessValidator) Validate(resources []unstructured.Unstructured) ([]
 				common.LogSystem(v.logger, common.VerbositySkipped, "could not find readinesslist item, but set to ignore",
 					common.ResourceFields(readinesslistItem.Kind, readinesslistItem.Name, readinesslistItem.Namespace)...)
 			} else {
-				violation := common.NewViolation(*resource, "readiness violation: resource not found", 1, ValidatorName)
+				violation := common.NewDetailedViolation(*resource, "readiness violation: resource not found", 1, ValidatorName)
 				violations = append(violations, violation)
 			}
 			continue
@@ -100,7 +105,7 @@ func (v *ReadinessValidator) Validate(resources []unstructured.Unstructured) ([]
 			common.LogSystem(v.logger, common.VerbosityValid, "resource is ready",
 				common.ResourceFields(resource.GetKind(), resource.GetName(), resource.GetNamespace())...)
 		} else {
-			violation := common.NewViolation(*resource, "readiness violation: resource is not ready", 1, ValidatorName)
+			violation := common.NewDetailedViolation(*resource, "readiness violation: resource is not ready", 1, ValidatorName)
 			violations = append(violations, violation)
 		}
 	}

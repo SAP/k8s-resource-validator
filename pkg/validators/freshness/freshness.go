@@ -39,6 +39,11 @@ func (v *FreshnessValidator) GetName() string {
 *
  */
 func (v *FreshnessValidator) Validate(resources []unstructured.Unstructured) (violations []common.Violation, err error) {
+	detailed, err := v.ValidateDetailed(resources)
+	return common.LegacyViolations(detailed), err
+}
+
+func (v *FreshnessValidator) ValidateDetailed(resources []unstructured.Unstructured) (violations []common.DetailedViolation, err error) {
 	pods := common.GetPods(resources)
 
 	for _, p := range pods {
@@ -48,7 +53,7 @@ func (v *FreshnessValidator) Validate(resources []unstructured.Unstructured) (vi
 		} else {
 			podIsStale := isPodStale(p, v.freshnessThresholdInHours)
 			if podIsStale {
-				violation := common.NewViolation(p, "Pod is stale", 1, ValidatorName)
+				violation := common.NewDetailedViolation(p, "Pod is stale", 1, ValidatorName)
 				violations = append(violations, violation)
 			} else {
 				common.LogSystem(v.logger, common.VerbosityValid, "pod is fresh",

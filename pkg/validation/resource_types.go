@@ -9,7 +9,7 @@ import (
 
 // resolveSuggestedResourceTypes fills in the plural resource name of suggested resource types, using API discovery.
 // Types that can't be resolved are left without a resource name.
-func resolveSuggestedResourceTypes(client *K8SProvider, violations []common.Violation) {
+func resolveSuggestedResourceTypes(client *K8SProvider, violations []common.DetailedViolation) {
 	if client == nil || client.ClientSet == nil {
 		return
 	}

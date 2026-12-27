@@ -32,9 +32,8 @@ func init() {
 }
 
 type K8SProvider struct {
-	Dynamic     dynamic.Interface
-	ClientSet   kubernetes.Interface
-	ClusterInfo ClusterInfo
+	Dynamic   dynamic.Interface
+	ClientSet kubernetes.Interface
 }
 
 type ClusterInfo struct {
@@ -42,8 +41,9 @@ type ClusterInfo struct {
 	APIServerHost string
 }
 
-func getClient() (*K8SProvider, error) {
+func getClient() (*K8SProvider, ClusterInfo, error) {
 	var provider K8SProvider
+	clusterInfo := ClusterInfo{}
 
 	if !alreadyTriedToConnect {
 		// ensure flag.String() is allocated only once to avoid resource exhaustion
@@ -79,27 +79,27 @@ func getClient() (*K8SProvider, error) {
 
 			config, err = clientcmd.BuildConfigFromFlags("", kubeconfig)
 			if err != nil {
-				return nil, err
+				return nil, clusterInfo, err
 			}
 			contextName = kubeContextName(kubeconfig)
 		}
 
 		provider.Dynamic, err = dynamic.NewForConfig(config)
 		if err != nil {
-			return nil, err
+			return nil, clusterInfo, err
 		}
 
 		provider.ClientSet, err = kubernetes.NewForConfig(config)
 		if err != nil {
-			return nil, err
+			return nil, clusterInfo, err
 		}
-		provider.ClusterInfo = ClusterInfo{
+		clusterInfo = ClusterInfo{
 			Context:       contextName,
 			APIServerHost: sanitizeAPIServerHost(config.Host),
 		}
 
 	}
-	return &provider, nil
+	return &provider, clusterInfo, nil
 }
 
 func kubeContextName(path string) string {

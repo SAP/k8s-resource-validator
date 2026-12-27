@@ -27,60 +27,63 @@ func WithFormat(format LogFormat) LogOption {
 	return func(o *logOptions) { o.format = format }
 }
 
-/*
-LogViolations() writes violations to a logger.
-It is a convenience method. You may choose to write violations to the log in a different format.
-
-ctx is expected to contain the logger
-
-thresholdLevelForErrors specifies that violations of this level or below are considered errors; others are info
-*/
-func LogViolations(ctx context.Context, violations []common.Violation, thresholdLevelForErrors int, opts ...LogOption) error {
-	logger, err := logr.FromContext(ctx)
-	if err != nil {
-		return err
+// LogViolations writes violations to the logger using the legacy format.
+//
+// Deprecated: use LogDetailedViolations to log structured violations and select an output format.
+func LogViolations(ctx context.Context, violations []common.Violation, thresholdLevelForErrors int) error {
+	detailed := make([]common.DetailedViolation, len(violations))
+	for i, violation := range violations {
+		detailed[i] = common.DetailedViolation{Violation: violation}
 	}
+	return logDetailedViolations(ctx, detailed, thresholdLevelForErrors, logOptions{format: FormatLegacy})
+}
 
+// LogDetailedViolations writes detailed violations to the logger.
+func LogDetailedViolations(ctx context.Context, violations []common.DetailedViolation, thresholdLevelForErrors int, opts ...LogOption) error {
 	options := logOptions{format: FormatLegacy}
 	for _, opt := range opts {
 		if opt != nil {
 			opt(&options)
 		}
 	}
+	return logDetailedViolations(ctx, violations, thresholdLevelForErrors, options)
+}
+
+func logDetailedViolations(ctx context.Context, violations []common.DetailedViolation, thresholdLevelForErrors int, options logOptions) error {
+	logger, err := logr.FromContext(ctx)
+	if err != nil {
+		return err
+	}
 
 	if options.format != FormatLegacy && options.format != FormatStructured {
 		return fmt.Errorf("unsupported violation log format %d", options.format)
-	}
-	if options.format == FormatLegacy {
-		common.LogSystem(logger, common.VerbosityWarning,
-			"the legacy violation log format is deprecated; use WithFormat(FormatStructured)")
 	}
 
 	if len(violations) == 0 {
 		if options.format == FormatStructured {
 			common.LogSystem(logger, common.VerbositySkipped, "all resources are valid")
 		} else {
-			logger.V(common.VerbositySkipped).Info("all resources are valid")
+			logger.WithName(LOGGER_NAME).V(common.VerbositySkipped).Info("all resources are valid")
 		}
 		return nil
 	}
 
 	for _, violation := range violations {
-		if violation.Resource == nil {
+		if violation.Violation.Resource == nil {
 			return fmt.Errorf("violation from validator %q has no resource", violation.ValidatorName)
 		}
 		isError := violation.Level <= thresholdLevelForErrors
 		if options.format == FormatStructured {
 			logStructured(logger, violation, isError)
 		} else {
-			logLegacy(logger, violation, isError)
+			logLegacy(logger.WithName(LOGGER_NAME), violation, isError)
 		}
 	}
 
 	return nil
 }
 
-func logStructured(logger logr.Logger, violation common.Violation, isError bool) {
+func logStructured(logger logr.Logger, violation common.DetailedViolation, isError bool) {
 	severity := "info"
 	if isError {
 		severity = "error"
@@ -100,7 +103,7 @@ func logStructured(logger logr.Logger, violation common.Violation, isError bool)
 	}
 }
 
-func logLegacy(logger logr.Logger, violation common.Violation, isError bool) {
+func logLegacy(logger logr.Logger, violation common.DetailedViolation, isError bool) {
 	resourceString := fmt.Sprintf("name: %s; namespace: %s, kind: %s",
 		violation.Resource.GetName(),
 		violation.Resource.GetNamespace(),

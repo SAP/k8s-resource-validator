@@ -35,6 +35,21 @@ var (
 	logBuffer       bytes.Buffer
 )
 
+type detailedTestValidator struct{}
+
+func (detailedTestValidator) GetName() string { return "detailed-test" }
+
+func (detailedTestValidator) Validate([]unstructured.Unstructured) ([]common.Violation, error) {
+	return []common.Violation{{Message: "legacy", ValidatorName: "detailed-test"}}, nil
+}
+
+func (detailedTestValidator) ValidateDetailed([]unstructured.Unstructured) ([]common.DetailedViolation, error) {
+	return []common.DetailedViolation{{
+		Violation: common.Violation{Message: "detailed", ValidatorName: "detailed-test"},
+		Details:   []common.Detail{{Key: "detail", Values: []string{"value"}}},
+	}}, nil
+}
+
 func TestResourceValidator(t *testing.T) {
 	RegisterFailHandler(Fail)
 	suiteConfig, reporterConfig := GinkgoConfiguration()
@@ -160,7 +175,8 @@ var _ = Describe("k8s-resource-validator tests", func() {
 		violations := []common.Violation{errorViolation, infoViolation}
 
 		logLengthBefore := len(logBuffer.String())
-		err := LogViolations(ctx, violations, 0)
+		var legacyLog func(context.Context, []common.Violation, int) error = LogViolations
+		err := legacyLog(ctx, violations, 0)
 		Expect(err).To(Succeed())
 
 		out := logBuffer.String()[logLengthBefore:]
@@ -173,6 +189,21 @@ var _ = Describe("k8s-resource-validator tests", func() {
 		Expect(out).To(ContainSubstring(resourceName))
 	})
 
+	It("keeps the legacy validation API and exposes detailed results separately", func() {
+		instance := Validation{PreValidated: true, logger: logr.Discard()}
+		validator := detailedTestValidator{}
+
+		detailed, err := instance.ValidateDetailed([]common.Validator{validator})
+		Expect(err).To(Succeed())
+		Expect(detailed).To(HaveLen(1))
+		Expect(detailed[0].Details).To(Equal([]common.Detail{{Key: "detail", Values: []string{"value"}}}))
+
+		legacy, err := instance.Validate([]common.Validator{validator})
+		Expect(err).To(Succeed())
+		Expect(legacy).To(HaveLen(1))
+		Expect(legacy[0].Message).To(Equal("detailed"))
+	})
+
 	It("writes violations to log in structured format", func() {
 		resource := &unstructured.Unstructured{}
 		resource.SetAPIVersion("v1")
@@ -183,7 +214,10 @@ var _ = Describe("k8s-resource-validator tests", func() {
 		infoViolation := common.Violation{Message: "details-text", ValidatorName: "val-name", Resource: resource, Level: 1}
 
 		logLengthBefore := len(logBuffer.String())
-		err := LogViolations(ctx, []common.Violation{errorViolation, infoViolation}, 0, WithFormat(FormatStructured))
+		err := LogDetailedViolations(ctx, []common.DetailedViolation{
+			{Violation: errorViolation},
+			{Violation: infoViolation},
+		}, 0, WithFormat(FormatStructured))
 		Expect(err).To(Succeed())
 
 		out := logBuffer.String()[logLengthBefore:]
@@ -199,10 +233,12 @@ var _ = Describe("k8s-resource-validator tests", func() {
 		Expect(out).To(ContainSubstring("details details-text"))
 	})
 
-	It("warns about the deprecated legacy format", func() {
+	It("keeps the deprecated legacy logging API output compatible", func() {
 		logLengthBefore := len(logBuffer.String())
 		Expect(LogViolations(ctx, nil, 0)).To(Succeed())
-		Expect(logBuffer.String()[logLengthBefore:]).To(ContainSubstring("deprecated"))
+		out := logBuffer.String()[logLengthBefore:]
+		Expect(out).To(ContainSubstring("all resources are valid"))
+		Expect(out).NotTo(ContainSubstring("deprecated"))
 	})
 
 	It("write to log with no violations", func() {

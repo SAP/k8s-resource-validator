@@ -91,9 +91,9 @@ func TestExitCode(t *testing.T) {
 func TestGetCustomViolationsPreservesAggregatedDetails(t *testing.T) {
 	firstResource := &unstructured.Unstructured{Object: map[string]interface{}{"kind": "Pod", "metadata": map[string]interface{}{"name": "proxy", "namespace": "system"}}}
 	secondResource := firstResource.DeepCopy()
-	violations := []common.Violation{
-		{Message: "not in allowlist", Resource: firstResource, Level: common.VerbosityWarning, ValidatorName: "built-in:allowed-pods"},
-		{Message: "not ready", Resource: secondResource, Level: common.VerbosityWarning, ValidatorName: "built-in:readiness"},
+	violations := []common.DetailedViolation{
+		{Violation: common.Violation{Message: "not in allowlist", Resource: firstResource, Level: common.VerbosityWarning, ValidatorName: "built-in:allowed-pods"}},
+		{Violation: common.Violation{Message: "not ready", Resource: secondResource, Level: common.VerbosityWarning, ValidatorName: "built-in:readiness"}},
 	}
 
 	got := getCustomViolations(violations)
@@ -113,16 +113,20 @@ func TestGetCustomViolationsPreservesAggregatedDetails(t *testing.T) {
 
 func TestWriteHTMLReport(t *testing.T) {
 	path := t.TempDir() + "/report.html"
-	violations := []common.Violation{{
-		Message:       "built-in:allowed-pods: not in allowlist\nbuilt-in:readiness: not ready",
-		Resource:      &unstructured.Unstructured{Object: map[string]interface{}{"kind": "Pod", "metadata": map[string]interface{}{"name": "proxy", "namespace": "system"}}},
-		Level:         common.VerbosityWarning,
-		ValidatorName: "built-in:allowed-pods+built-in:readiness",
+	violations := []common.DetailedViolation{{
+		Violation: common.Violation{
+			Message:       "built-in:allowed-pods: not in allowlist\nbuilt-in:readiness: not ready",
+			Resource:      &unstructured.Unstructured{Object: map[string]interface{}{"kind": "Pod", "metadata": map[string]interface{}{"name": "proxy", "namespace": "system"}}},
+			Level:         common.VerbosityWarning,
+			ValidatorName: "built-in:allowed-pods+built-in:readiness",
+		},
 	}, {
-		Message:       "<script>alert('unsafe')</script>",
-		Resource:      &unstructured.Unstructured{Object: map[string]interface{}{"kind": "Pod", "metadata": map[string]interface{}{"name": "proxy-2", "namespace": "system"}}},
-		Level:         common.VerbosityError,
-		ValidatorName: "built-in:freshness",
+		Violation: common.Violation{
+			Message:       "<script>alert('unsafe')</script>",
+			Resource:      &unstructured.Unstructured{Object: map[string]interface{}{"kind": "Pod", "metadata": map[string]interface{}{"name": "proxy-2", "namespace": "system"}}},
+			Level:         common.VerbosityError,
+			ValidatorName: "built-in:freshness",
+		},
 	}}
 
 	clusterInfo := validation.ClusterInfo{Context: "staging", APIServerHost: "api.example.test:6443"}
@@ -184,7 +188,7 @@ func TestWriteHTMLReport(t *testing.T) {
 	}
 
 	placeholderPath := t.TempDir() + "/placeholder.html"
-	if err := writeHTMLReport(placeholderPath, []common.Violation{{ValidatorName: "validator-x", Message: "aggregated violation"}}, nil, nil, validation.ClusterInfo{}); err != nil {
+	if err := writeHTMLReport(placeholderPath, []common.DetailedViolation{{Violation: common.Violation{ValidatorName: "validator-x", Message: "aggregated violation"}}}, nil, nil, validation.ClusterInfo{}); err != nil {
 		t.Fatalf("writeHTMLReport() with placeholder error = %v", err)
 	}
 	placeholderOutput, err := os.ReadFile(placeholderPath)
@@ -203,10 +207,12 @@ func TestWriteHTMLReportDetailsAndSuggestions(t *testing.T) {
 	pod := unstructured.Unstructured{}
 	pod.SetKind("Pod")
 	pod.SetName("p")
-	violation := common.Violation{
-		Resource:      &pod,
-		ValidatorName: "built-in:allowed-pods",
-		Message:       "NOT found in allowlist",
+	violation := common.DetailedViolation{
+		Violation: common.Violation{
+			Resource:      &pod,
+			ValidatorName: "built-in:allowed-pods",
+			Message:       "NOT found in allowlist",
+		},
 		Details: []common.Detail{
 			{Key: common.DetailImages, Values: []string{"img:1"}},
 			{Key: common.DetailServiceAccount, Values: []string{"sa"}, Inline: true},
@@ -215,7 +221,7 @@ func TestWriteHTMLReportDetailsAndSuggestions(t *testing.T) {
 		Suggestions: []common.Suggestion{{Validator: "built-in:allowed-pods", Intro: "Add `this`:", Snippet: "- kind: Deployment\n"}},
 	}
 	path := t.TempDir() + "/report.html"
-	if err := writeHTMLReport(path, []common.Violation{violation}, nil, nil, validation.ClusterInfo{}); err != nil {
+	if err := writeHTMLReport(path, []common.DetailedViolation{violation}, nil, nil, validation.ClusterInfo{}); err != nil {
 		t.Fatal(err)
 	}
 	content, _ := os.ReadFile(path)

@@ -228,7 +228,7 @@ const htmlReportTemplate = `<!doctype html>
 {{define "items"}}{{range .}}{{if or .Collapsed .Snippet}}<li><details><summary>{{if .Label}}<span class="badge">{{.Label}}</span> {{end}}{{code .Text}}</summary><pre>{{.Snippet}}</pre></details></li>{{else}}<li>{{if .Label}}<span class="badge">{{.Label}}</span> {{end}}{{code .Text}}</li>{{end}}{{end}}{{end}}
 `
 
-func writeHTMLReport(path string, violations []common.Violation, systemMessages []systemMessage, validationErr error, clusterInfo validation.ClusterInfo) error {
+func writeHTMLReport(path string, violations []common.DetailedViolation, systemMessages []systemMessage, validationErr error, clusterInfo validation.ClusterInfo) error {
 	if clusterInfo.Context == "" {
 		clusterInfo.Context = "unavailable"
 	}

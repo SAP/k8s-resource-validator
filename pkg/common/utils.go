@@ -63,7 +63,11 @@ func IndexFunc[E any](s []E, f func(E) bool) int {
 }
 
 func NewViolation(resource unstructured.Unstructured, message string, level int, validatorName string) Violation {
-	response := Violation{Resource: &resource, Level: level, Message: message, ValidatorName: validatorName}
+	return Violation{Resource: &resource, Level: level, Message: message, ValidatorName: validatorName}
+}
+
+func NewDetailedViolation(resource unstructured.Unstructured, message string, level int, validatorName string) DetailedViolation {
+	response := DetailedViolation{Violation: NewViolation(resource, message, level, validatorName)}
 	// a resource without a spec is only a reference (e.g. one that was not found), so there is nothing to describe
 	if _, hasSpec := resource.Object["spec"]; resource.GetKind() == KIND_POD && hasSpec {
 		response.Details = PodDetails(resource)
@@ -99,6 +103,26 @@ func GetViolationsGroupedByResource(violations []Violation) [][]Violation {
 
 	response := make([][]Violation, 0, len(tempMap))
 
+	for _, violationsPerResource := range tempMap {
+		response = append(response, violationsPerResource)
+	}
+	return response
+}
+
+func GetDetailedViolationsGroupedByResource(violations []DetailedViolation) [][]DetailedViolation {
+	tempMap := make(map[string][]DetailedViolation)
+
+	for _, violation := range violations {
+		key := fmt.Sprintf("%s-%s-%s-%s",
+			violation.Resource.GetKind(),
+			violation.Resource.GetName(),
+			violation.Resource.GetNamespace(),
+			violation.Resource.GroupVersionKind().Group,
+		)
+		tempMap[key] = append(tempMap[key], violation)
+	}
+
+	response := make([][]DetailedViolation, 0, len(tempMap))
 	for _, violationsPerResource := range tempMap {
 		response = append(response, violationsPerResource)
 	}

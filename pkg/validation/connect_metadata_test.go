@@ -7,6 +7,11 @@ import (
 )
 
 func TestSanitizeAPIServerHost(t *testing.T) {
+	provider := K8SProvider{nil, nil}
+	if provider.Dynamic != nil || provider.ClientSet != nil {
+		t.Fatal("legacy positional K8SProvider literal should preserve its original fields")
+	}
+
 	tests := []struct {
 		name string
 		url  string

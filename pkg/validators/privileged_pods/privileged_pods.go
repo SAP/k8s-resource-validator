@@ -67,8 +67,13 @@ func (v *PrivilegedPodsValidator) GetName() string {
 	the return error is non-nil if another type of error was encountered
 */
 func (v *PrivilegedPodsValidator) Validate(resources []unstructured.Unstructured) ([]common.Violation, error) {
+	detailed, err := v.ValidateDetailed(resources)
+	return common.LegacyViolations(detailed), err
+}
+
+func (v *PrivilegedPodsValidator) ValidateDetailed(resources []unstructured.Unstructured) ([]common.DetailedViolation, error) {
 	pods := common.GetPods(resources)
-	var violations []common.Violation
+	var violations []common.DetailedViolation
 	for _, pod := range pods {
 		namespace, name := pod.GetNamespace(), pod.GetName()
 		if rule, exempt := common.FindExemption(pod, ValidatorName); exempt {
@@ -99,14 +104,14 @@ func (v *PrivilegedPodsValidator) SetPreApprovedPods(pods []unstructured.Unstruc
 	v.preApprovedPods = pods
 }
 
-func (v *PrivilegedPodsValidator) handlePrivilegedPod(p unstructured.Unstructured, violations []common.Violation, namespace, name string) ([]common.Violation, error) {
+func (v *PrivilegedPodsValidator) handlePrivilegedPod(p unstructured.Unstructured, violations []common.DetailedViolation, namespace, name string) ([]common.DetailedViolation, error) {
 	privilegedPodMsg, err := isPrivilegedPod(p)
 	if err != nil {
 		return nil, err
 	}
 
 	if privilegedPodMsg != "" {
-		violation := common.NewViolation(p, "found privileged pod", 1, ValidatorName)
+		violation := common.NewDetailedViolation(p, "found privileged pod", 1, ValidatorName)
 		violations = append(violations, violation)
 	}
 	return violations, nil

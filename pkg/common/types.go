@@ -19,6 +19,12 @@ type Validator interface {
 	GetName() string
 }
 
+// DetailedValidator is an optional interface implemented by validators that return structured
+// details and suggestions in addition to the legacy Violation fields.
+type DetailedValidator interface {
+	ValidateDetailed(resources []unstructured.Unstructured) (violations []DetailedViolation, err error)
+}
+
 /*
 FetchedKindsAware is an optional interface for validators that need to know which resource kinds were fetched.
 Validation calls SetFetchedKinds() before calling Validate().
@@ -32,8 +38,25 @@ type Violation struct {
 	Resource      *unstructured.Unstructured // the violating resource
 	Level         int                        // verbosity level: 0 is the most severe
 	ValidatorName string
-	Details       []Detail // optional structured facts; see Detail
-	Suggestions   []Suggestion
+}
+
+// DetailedViolation extends Violation with structured details and suggestions.
+type DetailedViolation struct {
+	Violation
+	Details     []Detail
+	Suggestions []Suggestion
+}
+
+// LegacyViolations returns the Violation portion of detailed results.
+func LegacyViolations(violations []DetailedViolation) []Violation {
+	if len(violations) == 0 {
+		return nil
+	}
+	legacy := make([]Violation, len(violations))
+	for i := range violations {
+		legacy[i] = violations[i].Violation
+	}
+	return legacy
 }
 
 // Detail is a named list of values describing a violation, such as container images.

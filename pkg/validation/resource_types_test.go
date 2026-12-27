@@ -18,7 +18,7 @@ func TestResolveSuggestedResourceTypes(t *testing.T) {
 		},
 	}}
 
-	violations := []common.Violation{{Suggestions: []common.Suggestion{
+	violations := []common.DetailedViolation{{Suggestions: []common.Suggestion{
 		common.ResourceTypeSuggestion("v", common.ResourceType{Group: "example.io", Version: "v1", Kind: "Policy"}),
 		common.ResourceTypeSuggestion("v", common.ResourceType{Group: "unknown.io", Version: "v1", Kind: "Thing"}),
 	}}}

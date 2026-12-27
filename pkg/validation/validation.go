@@ -45,6 +45,7 @@ type Validation struct {
 	appFs                             afero.Fs
 	logger                            logr.Logger
 	PreValidated                      bool
+	clusterInfo                       ClusterInfo
 	fetchErr                          error
 	fetchedKinds                      map[string]bool
 	legacyExemption                   *common.ExemptionRule
@@ -92,6 +93,11 @@ func (v *Validation) SetClient(client *K8SProvider) {
 	v.Client = client
 }
 
+// GetClusterInfo returns the cluster metadata discovered when the client was created.
+func (v *Validation) GetClusterInfo() ClusterInfo {
+	return v.clusterInfo
+}
+
 func (v *Validation) SetAbortFunc(abortFunc common.AbortFunc) {
 	v.abortFunc = abortFunc
 }
@@ -100,7 +106,7 @@ func (v *Validation) preValidate() (bool, error) {
 	if !v.PreValidated {
 		if v.Client == nil {
 			var err error
-			v.Client, err = getClient()
+			v.Client, v.clusterInfo, err = getClient()
 			if err != nil {
 				common.LogSystemError(v.logger, err, "unable to create client")
 				return false, err
@@ -140,8 +146,14 @@ func (v *Validation) preValidate() (bool, error) {
 returns a slice of violations (empty if no violations are found)
 */
 func (v *Validation) Validate(validators []common.Validator) ([]common.Violation, error) {
+	violations, err := v.ValidateDetailed(validators)
+	return common.LegacyViolations(violations), err
+}
+
+// ValidateDetailed returns violations with structured details and suggestions where available.
+func (v *Validation) ValidateDetailed(validators []common.Validator) ([]common.DetailedViolation, error) {
 	var cumulativeErr error
-	var violations []common.Violation
+	var violations []common.DetailedViolation
 
 	aborted, err := v.preValidate()
 	if err != nil {
@@ -170,7 +182,17 @@ func (v *Validation) Validate(validators []common.Validator) ([]common.Violation
 			if aware, ok := validator.(common.FetchedKindsAware); ok {
 				aware.SetFetchedKinds(v.fetchedKinds)
 			}
-			newViolations, err := validator.Validate(v.Resources)
+			var newViolations []common.DetailedViolation
+			var err error
+			if detailedValidator, ok := validator.(common.DetailedValidator); ok {
+				newViolations, err = detailedValidator.ValidateDetailed(v.Resources)
+			} else {
+				var legacyViolations []common.Violation
+				legacyViolations, err = validator.Validate(v.Resources)
+				for _, violation := range legacyViolations {
+					newViolations = append(newViolations, common.DetailedViolation{Violation: violation})
+				}
+			}
 			if err != nil {
 				cumulativeErr = errors.Join(cumulativeErr, err)
 				common.LogSystemError(v.logger, err, "validator failed", "validator", name)

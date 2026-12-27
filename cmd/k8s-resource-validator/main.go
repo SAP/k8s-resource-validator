@@ -104,11 +104,11 @@ func main() {
 	// })
 
 	// perform the validation
-	violations, validateErr := validationInstance.Validate(validatorList)
+	violations, validateErr := validationInstance.ValidateDetailed(validatorList)
 
 	clusterInfo := validation.ClusterInfo{Context: "unavailable", APIServerHost: "unavailable"}
 	if validationInstance.Client != nil {
-		clusterInfo = validationInstance.Client.ClusterInfo
+		clusterInfo = validationInstance.GetClusterInfo()
 		logger.Info("target cluster", "component", common.ComponentName,
 			"context", clusterInfo.Context, "apiServerHost", clusterInfo.APIServerHost)
 	}
@@ -117,7 +117,7 @@ func main() {
 	aggregatedViolations := getCustomViolations(violations)
 
 	// log the violations
-	err = validation.LogViolations(ctx, aggregatedViolations, errorThresholdLevel,
+	err = validation.LogDetailedViolations(ctx, aggregatedViolations, errorThresholdLevel,
 		validation.WithFormat(validation.FormatStructured))
 	if err != nil {
 		logger.Error(err, "failed to log violations")
@@ -135,7 +135,7 @@ func main() {
 		}
 	}
 
-	os.Exit(exitCode(validateErr, err, aggregatedViolations))
+	os.Exit(exitCode(validateErr, err, common.LegacyViolations(aggregatedViolations)))
 }
 
 // withDefaultReportPath gives --report/-r a default file name if it is not followed by a value,
@@ -194,9 +194,9 @@ func newLogger(output string, verbosity int, destination io.Writer) (logr.Logger
 }
 
 // perform custom post-validation manipulation, before sending violations to logger
-func getCustomViolations(originalViolations []common.Violation) []common.Violation {
-	customViolations := []common.Violation{}
-	violationsGroupedByResource := common.GetViolationsGroupedByResource(originalViolations)
+func getCustomViolations(originalViolations []common.DetailedViolation) []common.DetailedViolation {
+	customViolations := []common.DetailedViolation{}
+	violationsGroupedByResource := common.GetDetailedViolationsGroupedByResource(originalViolations)
 	for _, violationsPerResource := range violationsGroupedByResource {
 		if len(violationsPerResource) == 1 {
 			// ignore privileged pods if it's the only violation by a specific resource
@@ -205,7 +205,7 @@ func getCustomViolations(originalViolations []common.Violation) []common.Violati
 			}
 		} else if len(violationsPerResource) > 1 {
 			// elevate the violation level, if a specific resource caused more than one violation
-			aggregatedViolation := common.Violation{}
+			aggregatedViolation := common.DetailedViolation{}
 			var validators, details strings.Builder
 			for i, aViolation := range violationsPerResource {
 				if i > 0 {
@@ -219,7 +219,7 @@ func getCustomViolations(originalViolations []common.Violation) []common.Violati
 				details.WriteString(": ")
 				details.WriteString(aViolation.Message)
 			}
-			aggregatedViolation.Resource = violationsPerResource[0].Resource
+			aggregatedViolation.Violation = violationsPerResource[0].Violation
 			aggregatedViolation.Level = 0 // set to highest severity
 			aggregatedViolation.ValidatorName = validators.String()
 			aggregatedViolation.Message = details.String()

@@ -128,7 +128,7 @@ var _ = Describe("Allowed Pods", func() {
 			owner.SetName("cluster-owner")
 			owner.SetUID(ownerUID)
 
-			violations, err := allowedPodsValidator.Validate([]unstructured.Unstructured{pod, owner})
+			violations, err := allowedPodsValidator.(common.DetailedValidator).ValidateDetailed([]unstructured.Unstructured{pod, owner})
 			Expect(err).To(Succeed())
 			Expect(violations).To(BeEmpty())
 			Expect(allowedPodsValidator.(*AllowedPodsValidator).allowedPods).To(HaveLen(1))
@@ -152,7 +152,7 @@ var _ = Describe("Allowed Pods", func() {
 			owner.SetName("cluster-owner")
 			owner.SetUID("collected-uid")
 
-			violations, err := allowedPodsValidator.Validate([]unstructured.Unstructured{pod, owner})
+			violations, err := allowedPodsValidator.(common.DetailedValidator).ValidateDetailed([]unstructured.Unstructured{pod, owner})
 			Expect(err).To(Succeed())
 			Expect(violations).To(HaveLen(1))
 			Expect(violations[0].Details).To(ContainElement(common.Detail{
@@ -180,7 +180,7 @@ var _ = Describe("Allowed Pods", func() {
 			owner.SetNamespace("other-namespace")
 			owner.SetUID(ownerUID)
 
-			violations, err := allowedPodsValidator.Validate([]unstructured.Unstructured{pod, owner})
+			violations, err := allowedPodsValidator.(common.DetailedValidator).ValidateDetailed([]unstructured.Unstructured{pod, owner})
 			Expect(err).To(Succeed())
 			Expect(violations).To(HaveLen(1))
 			Expect(violations[0].Details).To(ContainElement(common.Detail{
@@ -285,7 +285,7 @@ var _ = Describe("Allowed Pods", func() {
 			Expect(unstructured.SetNestedField(pod.Object, "my-sa", "spec", "serviceAccountName")).To(Succeed())
 			Expect(unstructured.SetNestedSlice(pod.Object, []interface{}{map[string]interface{}{"image": "img:1"}}, "spec", "containers")).To(Succeed())
 
-			violations, err := allowedPodsValidator.Validate([]unstructured.Unstructured{pod, rs})
+			violations, err := allowedPodsValidator.(common.DetailedValidator).ValidateDetailed([]unstructured.Unstructured{pod, rs})
 			Expect(err).To(Succeed())
 			Expect(violations).To(HaveLen(1))
 			Expect(violations[0].Details).To(ContainElements(
@@ -324,7 +324,7 @@ var _ = Describe("Allowed Pods", func() {
 			rs.SetNamespace(namespace)
 			rs.SetUID("right")
 
-			violations, err := allowedPodsValidator.Validate([]unstructured.Unstructured{pod, a, *b, rs})
+			violations, err := allowedPodsValidator.(common.DetailedValidator).ValidateDetailed([]unstructured.Unstructured{pod, a, *b, rs})
 			Expect(err).To(Succeed())
 			Expect(violations).To(HaveLen(1))
 			Expect(violations[0].Details).To(ContainElement(common.Detail{
@@ -346,7 +346,7 @@ var _ = Describe("Allowed Pods", func() {
 			pod.SetNamespace(namespace)
 			pod.SetOwnerReferences([]metav1.OwnerReference{{APIVersion: "example.io/v1alpha1", Kind: "Widget", Name: "w", UID: "u"}})
 
-			violations, err := allowedPodsValidator.Validate([]unstructured.Unstructured{pod})
+			violations, err := allowedPodsValidator.(common.DetailedValidator).ValidateDetailed([]unstructured.Unstructured{pod})
 			Expect(err).To(Succeed())
 			Expect(violations).To(HaveLen(1))
 			Expect(violations[0].Suggestions).To(HaveLen(2))
