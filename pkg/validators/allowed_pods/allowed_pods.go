@@ -8,7 +8,7 @@ import (
 	"github.com/SAP/k8s-resource-validator/pkg/common"
 	"github.com/go-logr/logr"
 	"github.com/spf13/afero"
-	"gopkg.in/yaml.v3"
+	"go.yaml.in/yaml/v4"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 )
 
