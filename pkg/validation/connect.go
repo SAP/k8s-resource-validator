@@ -162,7 +162,8 @@ func fetchResourcesOfKind(ctx context.Context, client K8SProvider, gvr schema.Gr
 
 /*
 fetchResources lists the built-in resource types and the additional resource types.
-It also returns the set of resource kinds that were fetched, and the errors of the lists that failed.
+It also returns the set of resource kinds available to validators and any collection errors.
+Failed lists are logged and skipped.
 */
 func fetchResources(ctx context.Context, client K8SProvider, additionalResourceTypes []schema.GroupVersionResource) ([]unstructured.Unstructured, map[string]bool, error) {
 	var allResources []unstructured.Unstructured

@@ -72,6 +72,8 @@ The report and logs identify the target cluster using the kubeconfig context and
 | --- | --- |
 | 0 | The validation ran completely and found no error-level violations. Info-level violations do not change the exit code. |
 | 1 | The validation ran and found at least one error-level violation. |
-| 2 | The validation could not run completely (for example the cluster is unreachable or a resource type could not be listed), or there is a usage or configuration error. This takes precedence over 1. |
+| 2 | A resource type could not be collected, or a usage, configuration, setup, validator, logging or report-writing error occurred. This takes precedence over 1. |
+
+Resource-list failures are logged and skipped during collection. The CLI continues validating collected resources, logs violations and writes any requested report, then exits with code 2 if any resource-list request failed. The report marks validation as incomplete.
 
 See [exit-codes.md](decisions/exit-codes.md) for the rationale.

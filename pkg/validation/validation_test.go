@@ -11,6 +11,7 @@ import (
 
 	"github.com/SAP/k8s-resource-validator/pkg/common"
 	"github.com/SAP/k8s-resource-validator/pkg/validators/fake"
+	"github.com/SAP/k8s-resource-validator/pkg/validators/privileged_pods"
 	"github.com/go-logr/logr"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -19,8 +20,11 @@ import (
 	appsv1 "k8s.io/api/apps/v1"
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
+	k8sErrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	testclient "k8s.io/client-go/dynamic/fake"
 	k8sfake "k8s.io/client-go/kubernetes/fake"
 	k8stesting "k8s.io/client-go/testing"
@@ -100,25 +104,73 @@ var _ = Describe("k8s-resource-validator tests", func() {
 		Expect(len(violations)).To(Equal(0))
 	})
 
-	It("reports resource list failures while continuing validation", func() {
-		dynamicClient := testclient.NewSimpleDynamicClient(scheme)
-		dynamicClient.PrependReactor("list", "pods", func(k8stesting.Action) (bool, runtime.Object, error) {
-			return true, nil, errors.New("permission denied")
-		})
-		client := &K8SProvider{
-			Dynamic:   dynamicClient,
-			ClientSet: k8sfake.NewSimpleClientset(),
-		}
+	DescribeTable("logs resource list failures while returning collected violations",
+		func(resource string, detailed bool) {
+			Expect(appFs.MkdirAll(configDirectory, 0755)).To(Succeed())
+			Expect(afero.WriteFile(appFs, filepath.Join(configDirectory, additionalResourceTypesFile),
+				[]byte("- group: gateway.networking.k8s.io\n  version: v1\n  resource: gatewayclasses\n"), 0644)).To(Succeed())
 
-		validationInstance, err := NewValidation(ctx)
-		Expect(err).To(Succeed())
-		validationInstance.SetClient(client)
+			privileged := true
+			pod := &corev1.Pod{
+				TypeMeta:   metav1.TypeMeta{APIVersion: "v1", Kind: common.KIND_POD},
+				ObjectMeta: metav1.ObjectMeta{Name: "privileged", Namespace: "default"},
+				Spec: corev1.PodSpec{
+					Containers: []corev1.Container{{
+						Name: "container", Image: "test",
+						SecurityContext: &corev1.SecurityContext{Privileged: &privileged},
+					}},
+				},
+			}
+			dynamicClient := testclient.NewSimpleDynamicClientWithCustomListKinds(scheme,
+				map[schema.GroupVersionResource]string{
+					{Group: "gateway.networking.k8s.io", Version: "v1", Resource: "gatewayclasses"}: "GatewayClassList",
+				}, pod)
+			groupResource := schema.GroupResource{Resource: resource}
+			var listErr error
+			if resource == "gatewayclasses" {
+				listErr = k8sErrors.NewNotFound(groupResource, "")
+			} else {
+				listErr = k8sErrors.NewForbidden(groupResource, "", fmt.Errorf("permission denied"))
+			}
+			dynamicClient.PrependReactor("list", resource, func(k8stesting.Action) (bool, runtime.Object, error) {
+				return true, nil, listErr
+			})
+			client := &K8SProvider{
+				Dynamic:   dynamicClient,
+				ClientSet: k8sfake.NewSimpleClientset(),
+			}
 
-		violations, err := validationInstance.Validate(nil)
-		Expect(err).To(HaveOccurred())
-		Expect(err.Error()).To(ContainSubstring("failed to list pods"))
-		Expect(violations).To(BeEmpty())
-	})
+			instance, err := NewValidation(ctx)
+			Expect(err).To(Succeed())
+			instance.SetClient(client)
+			validator, err := privileged_pods.NewPrivilegedPodsValidator(ctx)
+			Expect(err).To(Succeed())
+
+			logLengthBefore := logBuffer.Len()
+			var violations []common.Violation
+			if detailed {
+				result, validateErr := instance.ValidateDetailed([]common.Validator{validator})
+				Expect(validateErr).To(Succeed())
+				violations = common.LegacyViolations(result)
+			} else {
+				violations, err = instance.Validate([]common.Validator{validator})
+				Expect(err).To(Succeed())
+			}
+			Expect(violations).To(HaveLen(1))
+			Expect(violations[0].Resource.GetName()).To(Equal(pod.GetName()))
+			Expect(errors.Is(instance.GetCollectionError(), listErr)).To(BeTrue())
+			out := logBuffer.String()[logLengthBefore:]
+			Expect(out).To(ContainSubstring("failed to list resource"))
+			Expect(out).To(ContainSubstring(resource))
+			Expect(out).To(ContainSubstring(listErr.Error()))
+			Expect(LogViolations(ctx, violations, 0)).To(Succeed())
+			Expect(logBuffer.String()[logLengthBefore:]).To(ContainSubstring("found privileged pod"))
+		},
+		Entry("missing GatewayClass API with Validate", "gatewayclasses", false),
+		Entry("missing GatewayClass API with ValidateDetailed", "gatewayclasses", true),
+		Entry("forbidden built-in resource with Validate", "deployments", false),
+		Entry("forbidden built-in resource with ValidateDetailed", "deployments", true),
+	)
 
 	It("validate with fake validator", func() {
 		client := &K8SProvider{

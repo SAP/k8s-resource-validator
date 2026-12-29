@@ -7,6 +7,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -105,6 +106,7 @@ func main() {
 
 	// perform the validation
 	violations, validateErr := validationInstance.ValidateDetailed(validatorList)
+	validateErr = errors.Join(validateErr, validationInstance.GetCollectionError())
 
 	clusterInfo := validation.ClusterInfo{Context: "unavailable", APIServerHost: "unavailable"}
 	if validationInstance.Client != nil {

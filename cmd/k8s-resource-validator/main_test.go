@@ -2,9 +2,14 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -83,6 +88,109 @@ func TestExitCode(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			if got := exitCode(tt.validateErr, nil, tt.violations); got != tt.want {
 				t.Errorf("exitCode() = %d, want %d", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestCLICollectionErrors(t *testing.T) {
+	if os.Getenv("K8S_VALIDATOR_CLI_TEST_PROCESS") == "1" {
+		os.Args = []string{"k8s-resource-validator", "--output=json", "--report", os.Getenv("K8S_VALIDATOR_TEST_REPORT")}
+		main()
+		return
+	}
+
+	for _, tt := range []struct {
+		name           string
+		collectionFail bool
+		violation      bool
+		wantExit       int
+	}{
+		{"complete collection", false, false, exitOK},
+		{"collection failure without violations", true, false, exitIncomplete},
+		{"collection failure with violations", true, true, exitIncomplete},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				switch {
+				case strings.Contains(r.URL.Path, "/configmaps/"),
+					tt.collectionFail && strings.HasSuffix(r.URL.Path, "/gatewayclasses"):
+					w.WriteHeader(http.StatusNotFound)
+					fmt.Fprint(w, `{"apiVersion":"v1","kind":"Status","status":"Failure","reason":"NotFound","code":404,"message":"the server could not find the requested resource"}`)
+				case tt.violation && r.URL.Path == "/api/v1/pods":
+					fmt.Fprintf(w, `{"apiVersion":"v1","kind":"PodList","items":[{"apiVersion":"v1","kind":"Pod","metadata":{"name":"test-pod","namespace":"default","creationTimestamp":%q},"spec":{"containers":[{"name":"container","image":"test"}]}}]}`, time.Now().UTC().Format(time.RFC3339))
+				default:
+					fmt.Fprint(w, `{"apiVersion":"v1","kind":"List","items":[]}`)
+				}
+			}))
+			defer server.Close()
+
+			dir := t.TempDir()
+			files := map[string]string{
+				"kubeconfig":                   fmt.Sprintf("apiVersion: v1\nkind: Config\nclusters:\n- name: test\n  cluster:\n    server: %s\ncontexts:\n- name: test\n  context:\n    cluster: test\ncurrent-context: test\n", server.URL),
+				"additionalResourceTypes.yaml": "- group: gateway.networking.k8s.io\n  version: v1\n  resource: gatewayclasses\n",
+				"readinesslist.yaml":           "[]\n",
+				"allowlist.yaml":               "[]\n",
+			}
+			if tt.collectionFail {
+				files["readinesslist.yaml"] = "- name: default\n  kind: GatewayClass\n"
+			}
+			for name, content := range files {
+				if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			reportPath := filepath.Join(dir, "report.html")
+			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			defer cancel()
+			cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestCLICollectionErrors$")
+			cmd.Env = append(os.Environ(),
+				"K8S_VALIDATOR_CLI_TEST_PROCESS=1",
+				"K8S_VALIDATOR_TEST_REPORT="+reportPath,
+				"CONFIG_DIR="+dir,
+				"KUBECONFIG="+filepath.Join(dir, "kubeconfig"),
+				"KUBERNETES_SERVICE_HOST=",
+				"KUBERNETES_SERVICE_PORT=")
+			output, err := cmd.CombinedOutput()
+			if ctx.Err() != nil {
+				t.Fatalf("CLI timed out: %v\n%s", ctx.Err(), output)
+			}
+			if err != nil {
+				var exitErr *exec.ExitError
+				if !errors.As(err, &exitErr) {
+					t.Fatalf("could not run CLI: %v", err)
+				}
+			}
+			if got := cmd.ProcessState.ExitCode(); got != tt.wantExit {
+				t.Fatalf("CLI exit code = %d, want %d\n%s", got, tt.wantExit, output)
+			}
+			if tt.violation && !bytes.Contains(output, []byte(`"msg":"violation"`)) {
+				t.Errorf("CLI did not log violations before exiting:\n%s", output)
+			}
+			report, err := os.ReadFile(reportPath)
+			if err != nil {
+				t.Fatalf("CLI did not write report: %v\n%s", err, output)
+			}
+			if tt.collectionFail && (!bytes.Contains(report, []byte("Validation incomplete:")) ||
+				!bytes.Contains(report, []byte("failed to list gatewayclasses"))) {
+				t.Error("report does not mark collection failure as incomplete")
+			}
+			if tt.collectionFail {
+				for name, content := range map[string][]byte{"logs": output, "report": report} {
+					if !bytes.Contains(content, []byte("kind was not collected, so readiness was NOT checked")) {
+						t.Errorf("%s does not explain that readiness was skipped because collection was unavailable", name)
+					}
+					if bytes.Contains(content, []byte("kind is not declared")) {
+						t.Errorf("%s incorrectly claims the configured resource kind was not declared", name)
+					}
+					if bytes.Contains(content, []byte("readiness violation: resource not found")) {
+						t.Errorf("%s reports a missing resource despite its collection failing", name)
+					}
+				}
+			}
+			if tt.violation && !bytes.Contains(report, []byte("test-pod")) {
+				t.Error("report does not contain the collected violation")
 			}
 		})
 	}

@@ -98,6 +98,13 @@ func (v *Validation) GetClusterInfo() ClusterInfo {
 	return v.clusterInfo
 }
 
+// GetCollectionError returns resource-list errors from the most recent collection,
+// or nil if no collection has run or all lists succeeded.
+// These errors are logged but are not returned by Validate or ValidateDetailed.
+func (v *Validation) GetCollectionError() error {
+	return v.fetchErr
+}
+
 func (v *Validation) SetAbortFunc(abortFunc common.AbortFunc) {
 	v.abortFunc = abortFunc
 }
@@ -118,7 +125,6 @@ func (v *Validation) preValidate() (bool, error) {
 			return false, err
 		}
 
-		// Continue validating resources that could be fetched, but report incomplete fetches.
 		v.Resources, v.fetchedKinds, v.fetchErr = fetchResources(v.ctx, *v.Client, additionalResourceTypes)
 
 		if v.abortFunc == nil {
@@ -143,7 +149,8 @@ func (v *Validation) preValidate() (bool, error) {
 }
 
 /*
-returns a slice of violations (empty if no violations are found)
+returns a slice of violations (empty if no violations are found).
+Resource list failures are logged and skipped, not returned as errors.
 */
 func (v *Validation) Validate(validators []common.Validator) ([]common.Violation, error) {
 	violations, err := v.ValidateDetailed(validators)
@@ -151,6 +158,7 @@ func (v *Validation) Validate(validators []common.Validator) ([]common.Violation
 }
 
 // ValidateDetailed returns violations with structured details and suggestions where available.
+// Resource list failures are logged and skipped, not returned as errors.
 func (v *Validation) ValidateDetailed(validators []common.Validator) ([]common.DetailedViolation, error) {
 	var cumulativeErr error
 	var violations []common.DetailedViolation
@@ -160,8 +168,6 @@ func (v *Validation) ValidateDetailed(validators []common.Validator) ([]common.D
 		cumulativeErr = errors.Join(cumulativeErr, err)
 		return violations, cumulativeErr
 	}
-	cumulativeErr = v.fetchErr
-
 	if aborted {
 		return violations, cumulativeErr
 	}

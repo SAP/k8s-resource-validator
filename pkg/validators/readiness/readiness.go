@@ -76,7 +76,7 @@ func (v *ReadinessValidator) ValidateDetailed(resources []unstructured.Unstructu
 		if !found {
 			if v.fetchedKinds != nil && !v.fetchedKinds[readinesslistItem.Kind] {
 				common.LogSystem(v.logger, common.VerbosityWarning,
-					"kind is not declared in additionalResourceTypes.yaml, so readiness was NOT checked; add the resource type to additionalResourceTypes.yaml",
+					"kind was not collected, so readiness was NOT checked; check resource collection errors and additionalResourceTypes.yaml",
 					common.ResourceFields(readinesslistItem.Kind, readinesslistItem.Name, readinesslistItem.Namespace)...)
 				continue
 			}

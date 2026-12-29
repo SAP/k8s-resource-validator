@@ -173,12 +173,14 @@ The Kubernetes Resource Validator validates these built-in Kubernetes [workload]
 
 In order to support additional resources, you can specify which resources the Kubernetes Resource Validator should handle: Place an `additionalResourceTypes.yaml` file in the configuration directory (see [Configuration](#configuration)).
 
-A resource kind that appears in `readinesslist.yaml` must also be declared in `additionalResourceTypes.yaml` (unless it is a built-in kind). If it is not declared, its readiness is not checked and a warning is logged asking you to add the resource type to `additionalResourceTypes.yaml`.
+A resource kind that appears in `readinesslist.yaml` must also be declared in `additionalResourceTypes.yaml` (unless it is a built-in kind). If an additional kind was not collected, its readiness is not checked and a warning is logged asking you to check resource collection errors and `additionalResourceTypes.yaml`. This can happen when the type is not configured or its LIST request failed; the warning does not imply that the configuration entry is missing.
 
 If you are running in-cluster, you should separately grant the pod running the Kubernetes Resource Validator permissions to read/list these additional resource types (see [RBAC](https://kubernetes.io/docs/reference/access-authn-authz/rbac/)).
 
 ## Using as a Go Dependency
 This project can be consumed as a `go` module dependency. Requires the Go version declared in [`go.mod`](../go.mod).
+
+Both `Validate` and `ValidateDetailed` log resource-list failures and continue validating resources that were collected. For example, an unavailable GatewayClass API does not cause either method to return an error or prevent other violations from being returned. Setup, configuration, abort-check and validator errors are still returned. A nil error does not guarantee that every resource type was collected; use `GetCollectionError()` after validation to inspect collection failures separately, or monitor the system error logs. The CLI checks this separately and exits with code 2 after logging violations and writing any requested report.
 
 Add it to your application:
 ```sh
